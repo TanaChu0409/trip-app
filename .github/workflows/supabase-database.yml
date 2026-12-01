@@ -33,7 +33,9 @@ jobs:
           version: 2.119.0
 
       - name: Start local Supabase
-        run: supabase start
+        # Email testing is not part of the database migration/test job, and
+        # Inbucket's host port can be occupied by other runner processes.
+        run: supabase start -x inbucket
 
       - name: Replay migrations from scratch
         run: supabase db reset --local --no-seed
