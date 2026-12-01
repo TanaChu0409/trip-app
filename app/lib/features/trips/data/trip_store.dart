@@ -265,8 +265,20 @@ class TripStore extends ChangeNotifier {
           ? await _withSessionGuard(() => _stopService.moveStop(stopId: existingStop.id!, fromDayId: dayId, toDayId: targetDay.id, stop: draft.copyWith(parkingSpots: const []), colorNames: colorNames))
           : await _updateStopWithParking(previous: existingStop, next: draft, colorNames: colorNames);
       if (moving) {
+        final savedParking = await _syncParkingSpots(
+          stopId: existingStop.id!,
+          previous: existingStop.parkingSpots,
+          next: draft.parkingSpots,
+        );
         final sourceStops = _normalizeStopsInCurrentOrder([...location.day.stops]..removeAt(stopIndex));
-        final destinationStops = _normalizeStops([...targetDay.stops, savedStop.copyWith(parkingSpots: existingStop.parkingSpots, photos: existingStop.photos)]);
+        final destinationStops = _normalizeStops([
+          ...targetDay.stops,
+          savedStop.copyWith(
+            parkingSpots: savedParking,
+            photos: existingStop.photos,
+            sortOrder: targetDay.stops.length,
+          ),
+        ]);
         var movedTrip = _replaceDayAt(location.trip, location.dayIndex, location.day.copyWith(stops: sourceStops));
         final destinationIndex = movedTrip.days.indexWhere((day) => day.id == targetDay.id);
         movedTrip = _replaceDayAt(movedTrip, destinationIndex, targetDay.copyWith(stops: destinationStops));

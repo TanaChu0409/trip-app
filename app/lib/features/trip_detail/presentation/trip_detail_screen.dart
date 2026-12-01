@@ -87,6 +87,13 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     super.didUpdateWidget(oldWidget);
     final nextStore = widget.tripStore ?? TripStore.instance;
     final storeChanged = !identical(_tripStore, nextStore);
+    if (oldWidget.initialDayId != widget.initialDayId && !storeChanged &&
+        oldWidget.tripId == widget.tripId &&
+        oldWidget.loadArchivedTrip == widget.loadArchivedTrip) {
+      final index = _currentTrip?.days.indexWhere((day) => day.id == widget.initialDayId) ?? -1;
+      if (index >= 0) _tabController.animateTo(index);
+      return;
+    }
     if (oldWidget.tripId == widget.tripId &&
         oldWidget.loadArchivedTrip == widget.loadArchivedTrip &&
         !storeChanged) {

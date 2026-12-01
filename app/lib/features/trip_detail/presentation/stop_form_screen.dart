@@ -611,10 +611,11 @@ class _StopFormScreenState extends State<StopFormScreen> {
         }
 
         showAppSnackBar(
+          // Keep navigation alive after this editor is removed by context.go.
           SnackBar(
             content: Text(successMessage),
             action: destinationDay.id != widget.dayId
-                ? SnackBarAction(label: '查看', onPressed: () => context.go('/trips/${widget.tripId}?dayId=${destinationDay.id}'))
+                ? SnackBarAction(label: '查看', onPressed: () => GoRouter.of(context).go('/trips/${widget.tripId}?dayId=${destinationDay.id}'))
                 : null,
           ),
         );
@@ -774,7 +775,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
           await _tripStore.updateStop(
             tripId: widget.tripId,
-            dayId: widget.dayId,
+            dayId: dayId ?? widget.dayId,
             stop: originalStop,
             targetDayId: widget.dayId,
           );
