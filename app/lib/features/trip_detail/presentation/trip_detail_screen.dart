@@ -14,11 +14,13 @@ class TripDetailScreen extends StatefulWidget {
   const TripDetailScreen({
     super.key,
     required this.tripId,
+    this.initialDayId,
     this.loadArchivedTrip = false,
     this.tripStore,
   });
 
   final String tripId;
+  final String? initialDayId;
   final bool loadArchivedTrip;
 
   /// Optional store override for isolated widget tests.
@@ -64,8 +66,7 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     _tabController = TabController(
       length: initialDayCount,
       vsync: this,
-      initialIndex:
-          initialDayTabIndex(_currentTrip?.days ?? [], DateTime.now()),
+      initialIndex: _initialDayIndex(_currentTrip?.days ?? []),
     );
     _tabController.addListener(_handleTabChanged);
     _tripStore.addListener(_handleStoreChanged);
@@ -74,6 +75,11 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     } else {
       _tripStore.ensureLoaded();
     }
+  }
+
+  int _initialDayIndex(List<TripDay> days) {
+    final requestedIndex = days.indexWhere((day) => day.id == widget.initialDayId);
+    return requestedIndex >= 0 ? requestedIndex : initialDayTabIndex(days, DateTime.now());
   }
 
   @override
@@ -146,7 +152,7 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     final nextLength = days.isEmpty ? 1 : days.length;
     final shouldSelectInitialDay = !_hasSelectedInitialDay && days.isNotEmpty;
     final nextIndex = shouldSelectInitialDay
-        ? initialDayTabIndex(days, DateTime.now())
+        ? _initialDayIndex(days)
         : _tabController.index.clamp(0, nextLength - 1);
     if (shouldSelectInitialDay) _hasSelectedInitialDay = true;
     if (_tabController.length == nextLength) {

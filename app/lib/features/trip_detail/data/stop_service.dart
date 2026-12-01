@@ -44,6 +44,23 @@ class StopService {
     return StopItem.fromJson(Map<String, dynamic>.from(data));
   }
 
+  Future<StopItem> moveStop({
+    required String stopId,
+    required String fromDayId,
+    required String toDayId,
+    required StopItem stop,
+    Map<String, String> colorNames = const {},
+  }) async {
+    final data = await _client.rpc('move_stop_to_day', params: {
+      'p_stop_id': stopId,
+      'p_from_day_id': fromDayId,
+      'p_to_day_id': toDayId,
+      'p_stop': stop.toJson(),
+      'p_color_names': colorNames,
+    }).single();
+    return StopItem.fromJson(Map<String, dynamic>.from(data));
+  }
+
   Future<void> reorderStops({
     required String dayId,
     required List<StopItem> stops,

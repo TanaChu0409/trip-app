@@ -59,7 +59,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: ':tripId',
             builder: (context, state) {
               final tripId = state.pathParameters['tripId']!;
-              return TripDetailScreen(tripId: tripId);
+              return TripDetailScreen(tripId: tripId, initialDayId: state.uri.queryParameters['dayId']);
             },
             routes: [
               GoRoute(
