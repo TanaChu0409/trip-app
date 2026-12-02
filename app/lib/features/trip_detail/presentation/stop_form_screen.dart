@@ -545,6 +545,10 @@ class _StopFormScreenState extends State<StopFormScreen> {
   }
 
   Future<void> _submit() async {
+    final trip = _trip;
+    if (trip == null) {
+      return;
+    }
     final formState = _formKey.currentState;
     if (formState == null || !formState.validate()) {
       return;
