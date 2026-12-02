@@ -237,6 +237,7 @@ class TripStore extends ChangeNotifier {
     required StopItem stop,
     Map<String, String> colorNames = const {},
     String? targetDayId,
+    int? restoreSortOrder,
   }) async {
     return DiagnosticLog.instance.trace('更新地點', () async {
       final location = _findEditableDayLocation(tripId, dayId);
@@ -262,7 +263,7 @@ class TripStore extends ChangeNotifier {
 
       final moving = targetDay.id != dayId;
       final savedStop = moving
-          ? await _withSessionGuard(() => _stopService.moveStop(stopId: existingStop.id!, fromDayId: dayId, toDayId: targetDay.id, stop: draft.copyWith(parkingSpots: const []), colorNames: colorNames))
+          ? await _withSessionGuard(() => _stopService.moveStop(stopId: existingStop.id!, fromDayId: dayId, toDayId: targetDay.id, stop: draft.copyWith(parkingSpots: const []), colorNames: colorNames, restoreSortOrder: restoreSortOrder))
           : await _updateStopWithParking(previous: existingStop, next: draft, colorNames: colorNames);
       if (moving) {
         final savedParking = await _syncParkingSpots(
@@ -276,7 +277,7 @@ class TripStore extends ChangeNotifier {
           savedStop.copyWith(
             parkingSpots: savedParking,
             photos: existingStop.photos,
-            sortOrder: targetDay.stops.length,
+            sortOrder: restoreSortOrder ?? targetDay.stops.length,
           ),
         ]);
         var movedTrip = _replaceDayAt(location.trip, location.dayIndex, location.day.copyWith(stops: sourceStops));

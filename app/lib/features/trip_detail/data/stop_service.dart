@@ -49,6 +49,7 @@ class StopService {
     required String fromDayId,
     required String toDayId,
     required StopItem stop,
+    int? restoreSortOrder,
     Map<String, String> colorNames = const {},
   }) async {
     final data = await _client.rpc('move_stop_to_day', params: {
@@ -57,6 +58,7 @@ class StopService {
       'p_to_day_id': toDayId,
       'p_stop': stop.toJson(),
       'p_color_names': colorNames,
+      'p_restore_sort_order': restoreSortOrder,
     }).single();
     return StopItem.fromJson(Map<String, dynamic>.from(data));
   }

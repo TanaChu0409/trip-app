@@ -778,6 +778,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
             dayId: dayId ?? widget.dayId,
             stop: originalStop,
             targetDayId: widget.dayId,
+            restoreSortOrder: originalStop.sortOrder,
           );
           _tripStore.updateStopPhotos(
             tripId: widget.tripId,
