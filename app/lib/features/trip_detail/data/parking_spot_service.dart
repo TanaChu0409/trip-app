@@ -8,6 +8,18 @@ class ParkingSpotService {
 
   SupabaseClient get _client => Supabase.instance.client;
 
+  Future<List<ParkingSpot>> fetchParkingSpotsForStop(String stopId) async {
+    final rows = await _client
+        .from('parking_spots')
+        .select('id, stop_id, name, map_url, sort_order')
+        .eq('stop_id', stopId)
+        .order('sort_order');
+    return [
+      for (final row in rows)
+        ParkingSpot.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
   Future<ParkingSpot> createParkingSpot({
     required String stopId,
     required ParkingSpot parkingSpot,

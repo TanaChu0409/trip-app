@@ -263,15 +263,51 @@ class TripStore extends ChangeNotifier {
 
       final moving = targetDay.id != dayId;
       final savedStop = moving
-          ? await _withSessionGuard(() => _stopService.moveStop(stopId: existingStop.id!, fromDayId: dayId, toDayId: targetDay.id, stop: draft.copyWith(parkingSpots: const []), colorNames: colorNames, restoreSortOrder: restoreSortOrder))
-          : await _updateStopWithParking(previous: existingStop, next: draft, colorNames: colorNames);
+          ? await _withSessionGuard(() => _stopService.moveStop(
+              stopId: existingStop.id!,
+              fromDayId: dayId,
+              toDayId: targetDay.id,
+              stop: draft.copyWith(parkingSpots: const []),
+              colorNames: colorNames,
+              restoreSortOrder: restoreSortOrder))
+          : await _updateStopWithParking(
+              previous: existingStop, next: draft, colorNames: colorNames);
       if (moving) {
-        final savedParking = await _syncParkingSpots(
-          stopId: existingStop.id!,
-          previous: existingStop.parkingSpots,
-          next: draft.parkingSpots,
-        );
-        final sourceStops = _normalizeStopsInCurrentOrder([...location.day.stops]..removeAt(stopIndex));
+        late final List<ParkingSpot> savedParking;
+        try {
+          savedParking = await _syncParkingSpots(
+            stopId: existingStop.id!,
+            previous: existingStop.parkingSpots,
+            next: draft.parkingSpots,
+          );
+        } catch (_) {
+          // The move RPC has committed. Compensate it before surfacing a
+          // parking error so the editor can retry from the original day.
+          try {
+            await _withSessionGuard(() => _stopService.moveStop(
+                  stopId: existingStop.id!,
+                  fromDayId: targetDay.id,
+                  toDayId: location.day.id,
+                  stop: existingStop.copyWith(parkingSpots: const []),
+                  colorNames: const {},
+                  restoreSortOrder: existingStop.sortOrder,
+                ));
+            final currentParking = await _parkingSpotService
+                .fetchParkingSpotsForStop(existingStop.id!);
+            await _syncParkingSpots(
+              stopId: existingStop.id!,
+              previous: currentParking,
+              next: existingStop.parkingSpots,
+            );
+          } catch (rollbackError) {
+            DiagnosticLog.instance
+                .error('跨天儲存還原失敗', rollbackError, StackTrace.current);
+          }
+          await reloadTrips();
+          rethrow;
+        }
+        final sourceStops = _normalizeStopsInCurrentOrder(
+            [...location.day.stops]..removeAt(stopIndex));
         final destinationStops = _normalizeStops([
           ...targetDay.stops,
           savedStop.copyWith(
@@ -280,11 +316,17 @@ class TripStore extends ChangeNotifier {
             sortOrder: restoreSortOrder ?? targetDay.stops.length,
           ),
         ]);
-        var movedTrip = _replaceDayAt(location.trip, location.dayIndex, location.day.copyWith(stops: sourceStops));
-        final destinationIndex = movedTrip.days.indexWhere((day) => day.id == targetDay.id);
-        movedTrip = _replaceDayAt(movedTrip, destinationIndex, targetDay.copyWith(stops: destinationStops));
-        if (savedStop.color != existingStop.color) movedTrip = _withSavedCustomStopColor(movedTrip, savedStop.color);
-        movedTrip = movedTrip.copyWith(customColorNames: {...movedTrip.customColorNames, ...colorNames});
+        var movedTrip = _replaceDayAt(location.trip, location.dayIndex,
+            location.day.copyWith(stops: sourceStops));
+        final destinationIndex =
+            movedTrip.days.indexWhere((day) => day.id == targetDay.id);
+        movedTrip = _replaceDayAt(movedTrip, destinationIndex,
+            targetDay.copyWith(stops: destinationStops));
+        if (savedStop.color != existingStop.color) {
+          movedTrip = _withSavedCustomStopColor(movedTrip, savedStop.color);
+        }
+        movedTrip = movedTrip.copyWith(
+            customColorNames: {...movedTrip.customColorNames, ...colorNames});
         movedTrip = _commitTripUpdate(movedTrip) ?? movedTrip;
         await _refreshTripReminders(movedTrip);
         _persistSnapshotInBackground();
