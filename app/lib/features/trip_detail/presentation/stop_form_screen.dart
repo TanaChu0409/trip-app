@@ -48,6 +48,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
   bool _isHighlight = false;
   bool _isSaving = false;
   bool _initialized = false;
+  String? _selectedDayId;
 
   // Photos already stored in Supabase (from the existing stop).
   final List<StopPhoto> _existingPhotos = [];
@@ -151,6 +152,15 @@ class _StopFormScreenState extends State<StopFormScreen> {
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
                 children: [
+                  if (_isEditMode)
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('stop-day-${_selectedDayId ?? widget.dayId}'),
+                      initialValue: _selectedDayId ?? widget.dayId,
+                      decoration: const InputDecoration(labelText: '所屬日期'),
+                      items: [for (final item in trip.days) DropdownMenuItem(value: item.id, child: Text('${item.label} · ${item.dateLabel}'))],
+                      onChanged: _isSaving ? null : (value) => setState(() => _selectedDayId = value),
+                    ),
+                  if (_isEditMode) const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
@@ -565,6 +575,10 @@ class _StopFormScreenState extends State<StopFormScreen> {
         );
 
         var successMessage = _isEditMode ? '已更新地點' : '已新增地點';
+        final destinationDay = trip.days.firstWhere((item) => item.id == (_selectedDayId ?? widget.dayId));
+        if (_isEditMode && destinationDay.id != widget.dayId) {
+          successMessage = '已移動至${destinationDay.label}';
+        }
         StopItem savedStop;
         if (_isEditMode) {
           savedStop = await _tripStore.updateStop(
@@ -572,6 +586,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
             dayId: widget.dayId,
             stop: stop,
             colorNames: _colorNameChanges,
+            targetDayId: _selectedDayId ?? widget.dayId,
           );
         } else {
           savedStop = await _tripStore.addStop(
@@ -587,6 +602,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
           successMessage = await _syncStopPhotos(
             originalStop: originalStop,
             savedStop: savedStop,
+            dayId: destinationDay.id,
           );
         }
 
@@ -595,7 +611,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
         }
 
         showAppSnackBar(
-          SnackBar(content: Text(successMessage)),
+          // Keep navigation alive after this editor is removed by context.go.
+          SnackBar(
+            content: Text(successMessage),
+            action: destinationDay.id != widget.dayId
+                ? SnackBarAction(label: '查看', onPressed: () => GoRouter.of(context).go('/trips/${widget.tripId}?dayId=${destinationDay.id}'))
+                : null,
+          ),
         );
         context.go('/trips/${widget.tripId}');
       } catch (error, stackTrace) {
@@ -624,7 +646,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
   Future<String> _syncStopPhotos({
     required StopItem? originalStop,
     required StopItem savedStop,
+    String? dayId,
   }) async {
+    final savedDayId = dayId ?? widget.dayId;
     final savedStopId = savedStop.id;
     if (savedStopId == null) {
       return _isEditMode ? '已更新地點' : '已新增地點';
@@ -666,6 +690,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
       final rolledBack = await _rollbackStopAfterPhotoFailure(
         originalStop: originalStop,
         savedStop: savedStop,
+        dayId: savedDayId,
       );
       if (isSessionExpired) {
         await SessionExpiryHandler.signOutIfSessionExpired(error);
@@ -698,7 +723,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
     if (failedDeletes.isEmpty) {
       _tripStore.updateStopPhotos(
         tripId: widget.tripId,
-        dayId: widget.dayId,
+        dayId: savedDayId,
         stopId: savedStopId,
         photos: optimisticPhotos,
       );
@@ -711,7 +736,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
     );
     _tripStore.updateStopPhotos(
       tripId: widget.tripId,
-      dayId: widget.dayId,
+      dayId: savedDayId,
       stopId: savedStopId,
       photos: syncedPhotos,
     );
@@ -738,6 +763,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
   Future<bool> _rollbackStopAfterPhotoFailure({
     required StopItem? originalStop,
     required StopItem savedStop,
+    String? dayId,
   }) async {
     return DiagnosticLog.instance.trace('還原地點變更', () async {
       try {
@@ -749,8 +775,10 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
           await _tripStore.updateStop(
             tripId: widget.tripId,
-            dayId: widget.dayId,
+            dayId: dayId ?? widget.dayId,
             stop: originalStop,
+            targetDayId: widget.dayId,
+            restoreSortOrder: originalStop.sortOrder,
           );
           _tripStore.updateStopPhotos(
             tripId: widget.tripId,
@@ -768,7 +796,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
         return _tripStore.deleteStop(
           tripId: widget.tripId,
-          dayId: widget.dayId,
+          dayId: dayId ?? widget.dayId,
           stopId: savedStopId,
         );
       } catch (error, stackTrace) {
