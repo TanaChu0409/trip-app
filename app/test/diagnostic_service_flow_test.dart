@@ -85,9 +85,11 @@ void main() {
       } else if (path == '/rest/v1/days') {
         if (request.method == 'POST') return http.Response('', 201);
         data = [day];
-      } else if (path.endsWith('/create_stop_with_palette')) {
+      } else if (request.method == 'POST' &&
+          path == '/rest/v1/rpc/create_stop_with_color_names') {
         data = stopRow;
-      } else if (path.endsWith('/update_stop_with_palette')) {
+      } else if (request.method == 'POST' &&
+          path == '/rest/v1/rpc/update_stop_with_color_names') {
         if (failFirstUpdate) {
           failFirstUpdate = false;
           return http.Response(
