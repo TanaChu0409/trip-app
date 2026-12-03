@@ -18,6 +18,17 @@ async function tap(page, locator) {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
+async function enterText(page, field, value) {
+  await tap(page, field);
+  // Canvas semantics can render a textbox before Flutter attaches/focuses
+  // its native editing element. Do not send text until that element is ready.
+  const editor = page.locator('input:focus, textarea:focus, [contenteditable="true"]:focus');
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText(value);
+  await expect.poll(() => editor.evaluate((element) =>
+    'value' in element ? element.value : element.textContent)).toBe(value);
+}
+
 function responseFor(page, method, path) {
   return page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -46,14 +57,12 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
 
   await test.step('create a trip and add a stop on its first day', async () => {
     await tap(page, page.getByRole('button', { name: '新增旅程', exact: true }));
-    await tap(page, page.getByRole('textbox', { name: /旅程名稱/ }));
-    await page.keyboard.insertText(tripTitle);
+    await enterText(page, page.getByRole('textbox', { name: /旅程名稱/ }), tripTitle);
     await tap(page, page.getByRole('button', { name: '建立旅程' }));
     await expect(dayOne).toBeVisible();
     await tap(page, dayOne);
     await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
-    await tap(page, page.getByRole('textbox', { name: /地點名稱/ }));
-    await page.keyboard.insertText(stopTitle);
+    await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), stopTitle);
     const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
     await tap(page, page.getByRole('button', { name: '儲存地點' }));
     await successful(await created);
