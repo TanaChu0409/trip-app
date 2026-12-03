@@ -1,8 +1,6 @@
 name: Supabase harness isolation
 
 on:
-  push:
-    branches: [chore/harness-supabase-isolation]
   pull_request:
     paths:
       - 'harness/**'
