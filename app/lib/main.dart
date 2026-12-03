@@ -19,11 +19,7 @@ Future<void> main() async {
     // Supabase must receive cold-start OAuth links before the invite listener
     // subscribes to AppLinks' shared broadcast stream.
     await DiagnosticLog.instance.trace('啟動', AppSupabaseConfig.initialize);
-    final invites = InviteLinkController(await SharedPreferences.getInstance());
-    await invites.initialize();
-    runApp(ProviderScope(
-        overrides: [inviteLinkControllerProvider.overrideWithValue(invites)],
-        child: const TripPlannerApp()));
+    await runTripPlanner();
   } catch (error, stackTrace) {
     FlutterError.reportError(
       FlutterErrorDetails(
@@ -32,12 +28,25 @@ Future<void> main() async {
         library: 'main',
         informationCollector: () => [
           DiagnosticsNode.message(
-              'Supabase initialization failed during app startup.'),
+            'Supabase initialization failed during app startup.',
+          ),
         ],
       ),
     );
     runApp(StartupFailureApp(error: error));
   }
+}
+
+/// Starts the normal app after its Supabase client has been initialized.
+Future<void> runTripPlanner() async {
+  final invites = InviteLinkController(await SharedPreferences.getInstance());
+  await invites.initialize();
+  runApp(
+    ProviderScope(
+      overrides: [inviteLinkControllerProvider.overrideWithValue(invites)],
+      child: const TripPlannerApp(),
+    ),
+  );
 }
 
 class StartupFailureApp extends StatelessWidget {
@@ -68,8 +77,10 @@ class StartupFailureApp extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('暫時無法啟動',
-                            style: Theme.of(context).textTheme.headlineSmall),
+                        Text(
+                          '暫時無法啟動',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
                         const SizedBox(height: 12),
                         Text(message),
                         const SizedBox(height: 16),
