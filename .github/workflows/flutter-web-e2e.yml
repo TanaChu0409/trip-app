@@ -1,8 +1,6 @@
 name: Trip App Web E2E
 
 on:
-  push:
-    branches: [test/harness-flutter-web-e2e]
   pull_request:
     paths:
       - 'app/**'
