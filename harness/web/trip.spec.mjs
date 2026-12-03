@@ -10,10 +10,6 @@ for (const url of [web, api]) {
 
 // Flutter draws to a canvas. The Flutter accessibility tree supplies names
 // and bounds; browser mouse/keyboard input operates the actual painted app.
-function semantics(page, label) {
-  return page.getByLabel(label).or(page.getByText(label, { exact: true }));
-}
-
 async function tap(page, locator) {
   const target = locator.first();
   await expect(target).toBeVisible();
@@ -39,7 +35,7 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
   const stopTitle = 'Harness River Walk';
   const dayOne = page.getByRole('tab', { name: /第一天/ });
   const dayTwo = page.getByRole('tab', { name: /第二天/ });
-  const stop = semantics(page, stopTitle);
+  const stop = page.getByRole('button', { name: new RegExp(stopTitle) });
 
   await test.step('sign in through the disposable Supabase Auth', async () => {
     await page.goto(web.href);
@@ -62,13 +58,14 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
     await tap(page, page.getByRole('button', { name: '儲存地點' }));
     await successful(await created);
     await tap(page, dayOne);
-    await expect(stop.first()).toBeVisible();
+    await expect(stop).toBeVisible();
   });
 
   await test.step('move the stop to the second day through the edit form', async () => {
     await tap(page, stop);
     await tap(page, page.getByRole('button', { name: /第一天.*·/ }));
-    await tap(page, page.getByRole('menuitem', { name: /第二天/ }));
+    await tap(page, page.getByRole('menuitem', { name: /第二天/ })
+      .or(page.getByRole('option', { name: /第二天/ })));
     const moved = responseFor(page, 'POST', '/rest/v1/rpc/move_stop_to_day');
     await tap(page, page.getByRole('button', { name: '儲存地點' }));
     await successful(await moved);
