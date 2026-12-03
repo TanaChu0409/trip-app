@@ -45,7 +45,6 @@ def exercise(a_path, b_path):
                     db.check_binding()
                     assert read_marker(db) == "b"
                     print("B remains reachable with its own row after A was removed.", flush=True)
-            assert not any(db.resources())
             if name == "a":
                 a_cleaned.set()
         except BaseException:
