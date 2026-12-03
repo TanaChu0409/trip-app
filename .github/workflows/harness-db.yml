@@ -1,0 +1,30 @@
+name: Supabase harness isolation
+
+on:
+  pull_request:
+    paths:
+      - 'harness/**'
+      - 'supabase/**'
+      - '.github/workflows/harness-db.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-databases:
+    name: Two concurrent Supabase worktrees
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.119.0
+      - name: Verify migrations, pgTAP, lint and isolation
+        run: python3 harness/check_db_isolation.py
