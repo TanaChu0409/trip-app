@@ -1,5 +1,5 @@
 """Local-only, disposable Supabase database for the Trip App harness."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import os
 import re
@@ -44,7 +44,7 @@ def free_port():
     raise RuntimeError("Could not reserve a host port for the disposable database")
 
 
-def make_project(repo, workdir, project, port):
+def make_project(repo, workdir, project, port, api_port=None):
     source = repo / "supabase"
     target = workdir / "supabase"
     target.mkdir()
@@ -59,6 +59,21 @@ def make_project(repo, workdir, project, port):
         r'(\[db\][^\[]*?^port\s*=\s*)\d+', rf'\g<1>{port}', config,
         flags=re.M,
     )
+    if api_port is not None:
+        config, api_count = re.subn(
+            r'(\[api\][^\[]*?^port\s*=\s*)\d+', rf'\g<1>{api_port}', config, flags=re.M
+        )
+        if api_count != 1:
+            raise RuntimeError("Unable to isolate the Supabase API port")
+        # Browser tests need the gateway, Auth, REST, Storage and Realtime;
+        # they do not need developer tools that open additional host ports.
+        for section in ("studio", "local_smtp", "analytics", "edge_runtime"):
+            config, count = re.subn(
+                rf'(\[{section}\][^\[]*?^enabled\s*=\s*)true', r'\g<1>false',
+                config, flags=re.M,
+            )
+            if count != 1:
+                raise RuntimeError(f"Unable to disable unused Supabase service: {section}")
     parsed = tomllib.loads(config)
     if (count, db_count) != (1, 1) or parsed["project_id"] != project or parsed["db"]["port"] != port:
         raise RuntimeError("Unable to isolate Supabase project and database port")
@@ -100,10 +115,10 @@ class Database:
     def docker(self, *args, **kwargs):
         return command("docker", *args, env=self.env, cwd=self.workdir, **kwargs)
 
-    def supabase(self, *args):
-        command(
+    def supabase(self, *args, capture=False):
+        return command(
             "supabase", "--workdir", str(self.workdir), "--network-id", self.network,
-            *args, env=self.env, cwd=self.workdir,
+            *args, env=self.env, cwd=self.workdir, capture=capture,
         )
 
     def check_binding(self):
@@ -130,13 +145,16 @@ class Database:
 
 
 @contextmanager
-def isolated_db(repo):
-    with tempfile.TemporaryDirectory(prefix="trip-db-") as tmp, free_port() as port:
+def isolated_db(repo, web=False):
+    with tempfile.TemporaryDirectory(prefix="trip-db-") as tmp, free_port() as port, (
+        free_port() if web else nullcontext()
+    ) as api_port:
         workdir = Path(tmp).resolve()
         project = "trip-h-" + uuid.uuid4().hex[:20]
         env = local_env(workdir)
-        make_project(repo, workdir, project, port)
+        make_project(repo, workdir, project, port, api_port)
         db = Database(workdir, project, port, env)
+        db.api_port = api_port
         db.docker(
             "network", "create", "--driver", "bridge",
             "--opt", "com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
@@ -145,7 +163,15 @@ def isolated_db(repo):
         print(f"Disposable Supabase database {project} on 127.0.0.1:{port}", flush=True)
         failed = True
         try:
-            db.supabase("db", "start")
+            if web:
+                db.supabase("start", "--exclude", "inbucket", capture=True)
+                binding = db.docker("port", "supabase_kong_" + project, capture=True)
+                if not any(line.endswith(f" -> 127.0.0.1:{api_port}") for line in binding.splitlines()) or not all(
+                    " -> 127.0.0.1:" in line for line in binding.splitlines()
+                ):
+                    raise RuntimeError("Supabase gateway did not bind to its reserved loopback port")
+            else:
+                db.supabase("db", "start")
             db.check_binding()
             yield db
             failed = False

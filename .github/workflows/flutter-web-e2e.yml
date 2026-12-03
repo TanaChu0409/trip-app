@@ -1,0 +1,54 @@
+name: Trip App Web E2E
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'harness/**'
+      - 'supabase/**'
+      - '.fvmrc'
+      - '.github/workflows/flutter-web-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trip-web-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trip-web:
+    name: Trip create and move stop in Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+          cache: true
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.119.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: harness/web/package-lock.json
+      - name: Install Playwright and Chromium
+        working-directory: harness/web
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Run Web end-to-end scenario
+        run: bash harness/verify.sh web
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: trip-web-e2e-failure
+          path: harness/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 3
