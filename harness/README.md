@@ -14,16 +14,12 @@ This restores the checked-in lockfile, analyzes the app, and runs the existing u
 
 ## Database
 
-Install Docker and Supabase CLI 2.119.0 to match the existing database workflow. Use a **disposable local** stack only: the reset erases its local database. Do not run in parallel from different worktrees: the current Supabase project ID and ports are shared. If a developer stack has data you need, do not run the reset on it.
+Install Python 3.11+, a local Docker Engine or Docker Desktop, and Supabase CLI 2.119.0 (the same version as the existing database workflow).
 
 ```sh
-supabase start -x inbucket
-bash harness/verify.sh db --disposable-local
-supabase stop --no-backup
+bash harness/verify.sh db
 ```
 
-The script only resets, tests, and lints the already-running local stack. Start and stop it yourself; run the stop command even if verification fails, and only stop a stack you started for this check. Supabase-related PRs still run the existing database workflow, with no changes to its triggers, checks, or deploy job.
+The command starts a disposable Postgres-only Supabase environment, replays migrations without seed data, runs pgTAP and lint, and removes its own Docker resources. Each invocation gets a separate project ID, volume, bridge network and loopback database port. It does not use an existing dev stack, read production credentials, or deploy anything. Run it concurrently from separate worktrees if needed. To exercise isolation yourself (requires Git and Docker), run `python3 harness/check_db_isolation.py` from a committed checkout.
 
-## Not in this step
-
-No new coverage threshold, worktree isolation, end-to-end browser tests, or changes to deployment or branch protection.
+The existing Supabase and Pages workflows are unchanged. End-to-end browser tests and coverage thresholds are not part of this step.
