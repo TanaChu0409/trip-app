@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_errors.dart';
+import 'package:trip_planner_app/core/router/invite_link_controller.dart';
 import 'package:trip_planner_app/core/supabase/supabase_config.dart';
 import 'package:trip_planner_app/main.dart' show runTripPlanner;
 
@@ -40,6 +42,16 @@ Future<void> main() async {
   if (auth.currentSession != null) {
     await runTripPlanner();
     return;
+  }
+
+  // The harness login has only a home route. Save any cold-start invitation
+  // before that temporary Navigator can replace the URL. The real app then
+  // restores it from preferences after authentication.
+  final invites = InviteLinkController(await SharedPreferences.getInstance());
+  try {
+    await invites.initialize();
+  } finally {
+    invites.dispose();
   }
 
   Widget signInButton(String role, String email, String password) =>
