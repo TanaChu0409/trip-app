@@ -143,9 +143,18 @@ test('an invited viewer can read the shared trip but only the owner can add a st
       const result = await (await successful(await created)).json();
       expect(result).toMatchObject({ status: 'success', permission: 'viewer' });
       expect(result.token).toMatch(/^[0-9a-f]{64}$/);
-      const link = new URL(web);
-      link.searchParams.set('invite', result.token);
-      await expect(semanticText(owner, link.href)).toBeVisible();
+      // Flutter renders SelectableText on canvas, not as ordinary DOM text.
+      // Use the app's Copy Link action and validate the link the user gets.
+      await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: web.origin,
+      });
+      await owner.bringToFront();
+      await tap(owner, owner.getByRole('button', { name: '複製連結', exact: true }));
+      await expect(semanticText(owner, '已複製邀請連結')).toBeVisible();
+      const link = new URL(await owner.evaluate(() => navigator.clipboard.readText()));
+      expect(link.origin).toBe(web.origin);
+      expect(link.pathname).toBe('/');
+      expect(link.searchParams.get('invite')).toBe(result.token);
       return link;
     });
 
