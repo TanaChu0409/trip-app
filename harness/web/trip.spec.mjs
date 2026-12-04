@@ -179,7 +179,9 @@ test('an invited viewer can read the shared trip but only the owner can add a st
       await expect(semanticText(viewer, title)).toBeVisible();
       await expect(semanticText(viewer, /你目前僅限查看此旅程/)).toBeVisible();
       await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
-      await expect(semanticText(viewer, existingStop)).toBeVisible();
+      // Read-only stop cards expose one semantic string with the title
+      // and a read-only hint, not a standalone title element.
+      await expect(semanticText(viewer, new RegExp(`^${existingStop}\\s+此旅程僅限查看`))).toBeVisible();
       await expect(viewer.getByRole('button', { name: '新增地點', exact: true })).toHaveCount(0);
       return { viewerAuth, tripId: result.trip_id };
     });
@@ -220,7 +222,7 @@ test('an invited viewer can read the shared trip but only the owner can add a st
       await addStop(owner, newStop);
       await viewer.reload();
       await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
-      await expect(semanticText(viewer, newStop)).toBeVisible();
+      await expect(semanticText(viewer, new RegExp(`^${newStop}\\s+此旅程僅限查看`))).toBeVisible();
       await expect(viewer.getByRole('button', { name: '新增地點', exact: true })).toHaveCount(0);
     });
   } finally {
