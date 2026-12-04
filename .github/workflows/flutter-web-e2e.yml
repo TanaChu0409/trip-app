@@ -43,7 +43,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
-      - name: Run Web end-to-end scenario
+      - name: Run Web end-to-end scenarios
         run: bash harness/verify.sh web
       - uses: actions/upload-artifact@v4
         if: failure()

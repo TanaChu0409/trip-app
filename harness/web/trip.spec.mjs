@@ -2,10 +2,11 @@ import { expect, test } from '@playwright/test';
 
 const web = new URL(process.env.TRIP_E2E_WEB_URL);
 const api = new URL(process.env.TRIP_E2E_API_URL);
-for (const url of [web, api]) {
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port) {
-    throw new Error('Trip App E2E requires loopback web and Supabase servers');
-  }
+const anonKey = process.env.TRIP_E2E_ANON_KEY;
+if (web.protocol !== 'http:' || web.hostname !== 'localhost' || !web.port ||
+    api.protocol !== 'http:' || api.hostname !== '127.0.0.1' || !api.port ||
+    !anonKey) {
+  throw new Error('Trip App E2E requires loopback web and Supabase servers');
 }
 
 // Flutter draws to a canvas. The Flutter accessibility tree supplies names
@@ -16,6 +17,11 @@ async function tap(page, locator) {
   const box = await target.boundingBox();
   if (!box) throw new Error('Flutter semantic target has no bounds');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+function semanticText(page, value) {
+  const options = { exact: typeof value === 'string' };
+  return page.getByText(value, options).or(page.getByLabel(value, options)).first();
 }
 
 async function enterText(page, field, value) {
@@ -41,6 +47,29 @@ async function successful(response) {
   return response;
 }
 
+async function signIn(page, role, url = web) {
+  await page.goto(url.href);
+  const signedIn = responseFor(page, 'POST', '/auth/v1/token');
+  await tap(page, page.getByRole('button', { name: `Sign in as local ${role}` }));
+  return (await successful(await signedIn)).json();
+}
+
+async function createTrip(page, title) {
+  await tap(page, page.getByRole('button', { name: '新增旅程', exact: true }));
+  await enterText(page, page.getByRole('textbox', { name: /旅程名稱/ }), title);
+  await tap(page, page.getByRole('button', { name: '建立旅程' }));
+  await expect(page.getByRole('tab', { name: /第一天/ })).toBeVisible();
+}
+
+async function addStop(page, title) {
+  await tap(page, page.getByRole('tab', { name: /第一天/ }));
+  await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+  await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), title);
+  const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
+  await tap(page, page.getByRole('button', { name: '儲存地點' }));
+  return (await successful(await created)).json();
+}
+
 test('a moved stop stays on day two after a full browser reload', async ({ page }) => {
   const tripTitle = 'Harness Web Trip';
   const stopTitle = 'Harness River Walk';
@@ -48,24 +77,11 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
   const dayTwo = page.getByRole('tab', { name: /第二天/ });
   const stop = page.getByRole('button', { name: new RegExp(stopTitle) });
 
-  await test.step('sign in through the disposable Supabase Auth', async () => {
-    await page.goto(web.href);
-    const signedIn = responseFor(page, 'POST', '/auth/v1/token');
-    await tap(page, page.getByRole('button', { name: 'Sign in to local test account' }));
-    await successful(await signedIn);
-  });
+  await test.step('sign in through the disposable Supabase Auth', () => signIn(page, 'owner'));
 
   await test.step('create a trip and add a stop on its first day', async () => {
-    await tap(page, page.getByRole('button', { name: '新增旅程', exact: true }));
-    await enterText(page, page.getByRole('textbox', { name: /旅程名稱/ }), tripTitle);
-    await tap(page, page.getByRole('button', { name: '建立旅程' }));
-    await expect(dayOne).toBeVisible();
-    await tap(page, dayOne);
-    await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
-    await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), stopTitle);
-    const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
-    await tap(page, page.getByRole('button', { name: '儲存地點' }));
-    await successful(await created);
+    await createTrip(page, tripTitle);
+    await addStop(page, stopTitle);
     await tap(page, dayOne);
     await expect(stop).toBeVisible();
   });
@@ -101,4 +117,94 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
     await tap(page, dayOne);
     await expect(stop.first()).not.toBeVisible();
   });
+});
+
+test('an invited viewer can read the shared trip but only the owner can add a stop', async ({
+  page: owner, browser,
+}) => {
+  const title = 'Harness Shared Trip';
+  const existingStop = 'Harness Existing Stop';
+  const newStop = 'Harness Owner Addition';
+  const viewerContext = await browser.newContext();
+  try {
+    const viewer = await viewerContext.newPage();
+    const ownerAuth = await signIn(owner, 'owner');
+    await createTrip(owner, title);
+    await addStop(owner, existingStop);
+    await expect(owner.getByRole('button', { name: new RegExp(existingStop) })).toBeVisible();
+
+    const inviteUrl = await test.step('owner generates a viewer invitation', async () => {
+      await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
+      await tap(owner, semanticText(owner, '分享連結'));
+      await tap(owner, semanticText(owner, '唯讀'));
+      const created = responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link');
+      await tap(owner, owner.getByRole('button', { name: '產生邀請連結' }));
+      const result = await (await successful(await created)).json();
+      expect(result).toMatchObject({ status: 'success', permission: 'viewer' });
+      expect(result.token).toMatch(/^[0-9a-f]{64}$/);
+      const link = new URL(web);
+      link.searchParams.set('invite', result.token);
+      await expect(semanticText(owner, link.href)).toBeVisible();
+      return link;
+    });
+
+    const { viewerAuth, tripId } = await test.step('a different account opens and accepts the link', async () => {
+      const viewerAuth = await signIn(viewer, 'viewer', inviteUrl);
+      expect(viewerAuth.user.id).not.toBe(ownerAuth.user.id);
+      await expect(semanticText(viewer, '加入權限：唯讀')).toBeVisible();
+      const accepted = responseFor(viewer, 'POST', '/rest/v1/rpc/accept_trip_invite_link');
+      await tap(viewer, viewer.getByRole('button', { name: '確認加入' }));
+      const result = await (await successful(await accepted)).json();
+      expect(result).toMatchObject({ status: 'success', permission: 'viewer' });
+      expect(result.trip_id).toMatch(/^[0-9a-f-]{36}$/);
+      await expect(semanticText(viewer, title)).toBeVisible();
+      await expect(semanticText(viewer, /你目前僅限查看此旅程/)).toBeVisible();
+      await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
+      await expect(semanticText(viewer, existingStop)).toBeVisible();
+      await expect(viewer.getByRole('button', { name: '新增地點', exact: true })).toHaveCount(0);
+      return { viewerAuth, tripId: result.trip_id };
+    });
+
+    await test.step('disposable Supabase denies writes to the accepted viewer', async () => {
+      const headers = { apikey: anonKey, Authorization: `Bearer ${viewerAuth.access_token}` };
+      const daysUrl = new URL('/rest/v1/days', api);
+      daysUrl.search = new URLSearchParams({ trip_id: `eq.${tripId}`, select: 'id,label' });
+      const days = await fetch(daysUrl, { headers, redirect: 'error' });
+      expect(days.status).toBe(200);
+      const day = (await days.json()).find((entry) => entry.label === '第一天');
+      expect(day?.id).toBeDefined();
+
+      const result = await fetch(new URL('/rest/v1/rpc/create_stop_with_color_names', api), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          p_day_id: day.id, p_stop: { title: newStop }, p_color_names: {},
+        }),
+        redirect: 'error',
+      });
+      expect(result.status).toBe(403);
+      expect((await result.json()).code).toBe('42501');
+
+      const stopsUrl = new URL('/rest/v1/stops', api);
+      stopsUrl.search = new URLSearchParams({
+        day_id: `eq.${day.id}`, title: `eq.${newStop}`, select: 'id',
+      });
+      const stops = await fetch(stopsUrl, { headers, redirect: 'error' });
+      expect(stops.status).toBe(200);
+      expect(await stops.json()).toEqual([]);
+    });
+
+    await test.step('the owner can add a stop and the viewer sees it after reload', async () => {
+      // The invitation sheet is modal; tap its backdrop before adding a stop.
+      await owner.mouse.click(30, 50);
+      await expect(owner.getByRole('button', { name: '重設連結並套用權限' })).not.toBeVisible();
+      await addStop(owner, newStop);
+      await viewer.reload();
+      await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
+      await expect(semanticText(viewer, newStop)).toBeVisible();
+      await expect(viewer.getByRole('button', { name: '新增地點', exact: true })).toHaveCount(0);
+    });
+  } finally {
+    await viewerContext.close();
+  }
 });

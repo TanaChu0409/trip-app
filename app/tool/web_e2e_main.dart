@@ -10,13 +10,24 @@ import 'package:trip_planner_app/main.dart' show runTripPlanner;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final url = Uri.parse(const String.fromEnvironment('SUPABASE_URL'));
-  const email = String.fromEnvironment('TRIP_E2E_EMAIL');
-  const password = String.fromEnvironment('TRIP_E2E_PASSWORD');
+  final inviteBase =
+      Uri.parse(const String.fromEnvironment('INVITE_BASE_URL'));
+  const ownerEmail = String.fromEnvironment('TRIP_E2E_OWNER_EMAIL');
+  const ownerPassword = String.fromEnvironment('TRIP_E2E_OWNER_PASSWORD');
+  const viewerEmail = String.fromEnvironment('TRIP_E2E_VIEWER_EMAIL');
+  const viewerPassword = String.fromEnvironment('TRIP_E2E_VIEWER_PASSWORD');
   if (url.scheme != 'http' ||
       url.host != '127.0.0.1' ||
       !url.hasPort ||
-      !email.endsWith('@example.test') ||
-      password.isEmpty) {
+      inviteBase.scheme != 'http' ||
+      inviteBase.host != 'localhost' ||
+      !inviteBase.hasPort ||
+      inviteBase.origin != Uri.base.origin ||
+      !ownerEmail.endsWith('@example.test') ||
+      !viewerEmail.endsWith('@example.test') ||
+      ownerEmail == viewerEmail ||
+      ownerPassword.isEmpty ||
+      viewerPassword.isEmpty) {
     throw StateError('Web E2E only accepts a disposable loopback account.');
   }
 
@@ -31,16 +42,25 @@ Future<void> main() async {
     return;
   }
 
+  Widget signInButton(String role, String email, String password) =>
+      FilledButton(
+        onPressed: () async {
+          await auth.signInWithPassword(email: email, password: password);
+          await runTripPlanner();
+        },
+        child: Text('Sign in as local $role'),
+      );
+
   runApp(
     MaterialApp(
       home: Scaffold(
         body: Center(
-          child: FilledButton(
-            onPressed: () async {
-              await auth.signInWithPassword(email: email, password: password);
-              await runTripPlanner();
-            },
-            child: const Text('Sign in to local test account'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              signInButton('owner', ownerEmail, ownerPassword),
+              signInButton('viewer', viewerEmail, viewerPassword),
+            ],
           ),
         ),
       ),

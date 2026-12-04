@@ -21,7 +21,7 @@ def local_web(directory):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}"
+            yield f"http://localhost:{server.server_port}"
         finally:
             server.shutdown()
             thread.join()
@@ -52,23 +52,30 @@ def main():
         if status["API_URL"] != api:
             raise RuntimeError("Supabase status did not match the disposable loopback address")
 
-        email, password = seed_account(api, status["SERVICE_ROLE_KEY"])
+        owner_email, owner_password = seed_account(api, status["SERVICE_ROLE_KEY"])
+        viewer_email, viewer_password = seed_account(api, status["SERVICE_ROLE_KEY"])
         # Supply only the anon key to Flutter; the local admin credential never
         # reaches the browser, build arguments or test artifacts.
         app = ROOT / "app"
         output = db.workdir / "web-build"
         command("flutter", "pub", "get", "--enforce-lockfile", env=db.env, cwd=app)
-        command(
-            "flutter", "build", "web", "--release", "--no-pub", "--no-web-resources-cdn",
-            "--target=tool/web_e2e_main.dart", f"--output={output}",
-            f"--dart-define=SUPABASE_URL={api}",
-            f"--dart-define=SUPABASE_ANON_KEY={status['ANON_KEY']}",
-            f"--dart-define=TRIP_E2E_EMAIL={email}",
-            f"--dart-define=TRIP_E2E_PASSWORD={password}",
-            env=db.env, cwd=app,
-        )
         with local_web(output) as web:
-            env = dict(db.env, TRIP_E2E_WEB_URL=web, TRIP_E2E_API_URL=api)
+            command(
+                "flutter", "build", "web", "--release", "--no-pub", "--no-web-resources-cdn",
+                "--target=tool/web_e2e_main.dart", f"--output={output}",
+                f"--dart-define=SUPABASE_URL={api}",
+                f"--dart-define=SUPABASE_ANON_KEY={status['ANON_KEY']}",
+                f"--dart-define=INVITE_BASE_URL={web}/",
+                f"--dart-define=TRIP_E2E_OWNER_EMAIL={owner_email}",
+                f"--dart-define=TRIP_E2E_OWNER_PASSWORD={owner_password}",
+                f"--dart-define=TRIP_E2E_VIEWER_EMAIL={viewer_email}",
+                f"--dart-define=TRIP_E2E_VIEWER_PASSWORD={viewer_password}",
+                env=db.env, cwd=app,
+            )
+            env = dict(
+                db.env, TRIP_E2E_WEB_URL=web, TRIP_E2E_API_URL=api,
+                TRIP_E2E_ANON_KEY=status["ANON_KEY"],
+            )
             command("npm", "test", env=env, cwd=ROOT / "harness" / "web")
 
 
