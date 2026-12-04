@@ -25,14 +25,15 @@ function semanticText(page, value) {
 }
 
 async function enterText(page, field, value) {
-  await tap(page, field);
-  // Canvas semantics can render a textbox before Flutter attaches/focuses
-  // its native editing element. Do not send text until that element is ready.
-  const editor = page.locator('input:focus, textarea:focus, [contenteditable="true"]:focus');
+  const editor = field.first();
+  await tap(page, editor);
   await expect(editor).toBeFocused();
+  // With Flutter Web semantics the browser can focus the dormant input
+  // before the TextField attaches its input configuration. Both forms here
+  // use Flutter's default autocorrect=true; the dormant field has it off.
+  await expect(editor).toHaveAttribute('autocorrect', 'on');
   await page.keyboard.insertText(value);
-  await expect.poll(() => editor.evaluate((element) =>
-    'value' in element ? element.value : element.textContent)).toBe(value);
+  await expect(editor).toHaveValue(value);
 }
 
 function responseFor(page, method, path) {
