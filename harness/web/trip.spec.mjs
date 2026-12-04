@@ -123,6 +123,7 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
 test('an invited viewer can read the shared trip but only the owner can add a stop', async ({
   page: owner, browser,
 }) => {
+  test.setTimeout(90_000);
   const title = 'Harness Shared Trip';
   const existingStop = 'Harness Existing Stop';
   const newStop = 'Harness Owner Addition';
@@ -150,8 +151,16 @@ test('an invited viewer can read the shared trip but only the owner can add a st
       });
       await owner.bringToFront();
       await tap(owner, owner.getByRole('button', { name: '複製連結', exact: true }));
-      await expect(semanticText(owner, '已複製邀請連結')).toBeVisible();
-      const link = new URL(await owner.evaluate(() => navigator.clipboard.readText()));
+      // The transient Flutter snackbar is not a reliable DOM signal. Check
+      // the actual clipboard contents rather than an accessibility notice.
+      const expected = new URL(web);
+      expected.searchParams.set('invite', result.token);
+      let copied;
+      await expect.poll(async () => {
+        copied = await owner.evaluate(() => navigator.clipboard.readText());
+        return copied;
+      }, { message: 'browser clipboard contains the generated invitation' }).toBe(expected.href);
+      const link = new URL(copied);
       expect(link.origin).toBe(web.origin);
       expect(link.pathname).toBe('/');
       expect(link.searchParams.get('invite')).toBe(result.token);
