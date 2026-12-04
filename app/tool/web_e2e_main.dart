@@ -16,8 +16,8 @@ Future<void> main() async {
       Uri.parse(const String.fromEnvironment('INVITE_BASE_URL'));
   const ownerEmail = String.fromEnvironment('TRIP_E2E_OWNER_EMAIL');
   const ownerPassword = String.fromEnvironment('TRIP_E2E_OWNER_PASSWORD');
-  const viewerEmail = String.fromEnvironment('TRIP_E2E_VIEWER_EMAIL');
-  const viewerPassword = String.fromEnvironment('TRIP_E2E_VIEWER_PASSWORD');
+  const inviteeEmail = String.fromEnvironment('TRIP_E2E_INVITEE_EMAIL');
+  const inviteePassword = String.fromEnvironment('TRIP_E2E_INVITEE_PASSWORD');
   if (url.scheme != 'http' ||
       url.host != '127.0.0.1' ||
       !url.hasPort ||
@@ -26,10 +26,10 @@ Future<void> main() async {
       !inviteBase.hasPort ||
       inviteBase.origin != Uri.base.origin ||
       !ownerEmail.endsWith('@example.test') ||
-      !viewerEmail.endsWith('@example.test') ||
-      ownerEmail == viewerEmail ||
+      !inviteeEmail.endsWith('@example.test') ||
+      ownerEmail == inviteeEmail ||
       ownerPassword.isEmpty ||
-      viewerPassword.isEmpty) {
+      inviteePassword.isEmpty) {
     throw StateError('Web E2E only accepts a disposable loopback account.');
   }
 
@@ -71,7 +71,7 @@ Future<void> main() async {
             mainAxisSize: MainAxisSize.min,
             children: [
               signInButton('owner', ownerEmail, ownerPassword),
-              signInButton('viewer', viewerEmail, viewerPassword),
+              signInButton('invitee', inviteeEmail, inviteePassword),
             ],
           ),
         ),
