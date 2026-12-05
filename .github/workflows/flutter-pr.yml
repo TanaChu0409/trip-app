@@ -24,5 +24,15 @@ jobs:
           flutter-version-file: .fvmrc
           channel: stable
           cache: true
+      - name: Test the LCOV summary
+        run: python3 -m unittest harness.test_flutter_coverage
       - name: Run Flutter checks
-        run: bash harness/verify.sh quick
+        run: bash harness/verify.sh quick --coverage
+      - name: Publish Flutter coverage summary
+        run: python3 harness/flutter_coverage.py >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Flutter LCOV
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-line-coverage
+          path: app/coverage/lcov.info
+          if-no-files-found: error

@@ -28,3 +28,10 @@ jobs:
           version: 2.119.0
       - name: Verify migrations, pgTAP, lint and isolation
         run: python3 harness/check_db_isolation.py
+      - name: Publish database verification summary
+        run: |
+          {
+            echo "### Isolated Supabase verification"
+            echo "Both git worktrees passed migration replay, pgTAP, lint and isolation checks."
+            echo "See the verification step for the database test output; this is not Flutter coverage."
+          } >> "$GITHUB_STEP_SUMMARY"
