@@ -626,3 +626,113 @@ test('a failed second photo upload rolls back the new stop and its first photo',
     await expectStoredPhotoMissing(signedImageUrl);
   });
 });
+
+test('a failed photo replacement restores the existing stop and keeps its original photo', async ({ page }) => {
+  test.setTimeout(90_000);
+  const originalTitle = 'Harness Original Photo Stop';
+  const editedTitle = 'Harness Unsaved Photo Edit';
+  const save = page.getByRole('button', { name: '儲存地點' });
+  const dayOne = page.getByRole('tab', { name: /第一天/ });
+  const stop = page.getByRole('group', { name: new RegExp(`^${originalTitle}\\s`) });
+  const owner = await signIn(page, 'owner');
+  await createTrip(page, 'Harness Edit Rollback Trip');
+  const tripUrl = page.url();
+
+  const { photo, originalImage } = await test.step('create a stop and store a real original photograph', async () => {
+    await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+    await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), originalTitle);
+    await chooseFixturePhoto(page, 'harness-original.png');
+    await revealInForm(page, save);
+    await paintedFixture(page);
+
+    const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
+    const loaded = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.origin === api.origin && r.request().method() === 'GET' &&
+        url.pathname.startsWith(`/storage/v1/object/sign/stop-photos/${owner.user.id}/`);
+    });
+    await tap(page, save);
+    const [photo, image] = await Promise.all([inserted.then(successful).then((r) => r.json()), loaded.then(successful)]);
+    expect(photo).toMatchObject({ id: expect.any(String), stop_id: expect.any(String), storage_path: expect.any(String) });
+    expect(new URL(image.url()).pathname).toBe(`/storage/v1/object/sign/stop-photos/${photo.storage_path}`);
+    await expect(stop).toBeVisible();
+    await paintedFixture(page);
+    return { photo, originalImage: await image.body() };
+  });
+
+  await test.step('rename the existing stop and swap its original thumbnail in the edit form', async () => {
+    const card = await stop.boundingBox();
+    if (!card) throw new Error('The photo stop has no bounds');
+    await page.mouse.click(card.x + card.width / 2, card.y + 24);
+    await expect(semanticText(page, '編輯地點')).toBeVisible();
+    await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), editedTitle, { replace: true });
+    await revealInForm(page, save);
+    const thumbnail = await paintedFixture(page);
+    await page.mouse.click(thumbnail.right - 12, thumbnail.top + 12);
+    await expect.poll(() => fixtureBounds(page), { message: 'the original thumbnail was removed from the draft' }).toBeNull();
+    await chooseFixturePhoto(page, 'harness-replacement.png');
+    await revealInForm(page, save);
+    await paintedFixture(page);
+  });
+
+  await test.step('fail only the new upload and verify the app restores the submitted title change', async () => {
+    const prefix = `/storage/v1/object/stop-photos/${photo.storage_path.slice(0, photo.storage_path.lastIndexOf('/') + 1)}`;
+    const isReplacement = (url) => url.origin === api.origin && url.pathname.startsWith(prefix) &&
+      url.pathname !== `/storage/v1/object/stop-photos/${photo.storage_path}`;
+    const injectedMessage = 'Harness injected photo replacement failure';
+    const captureUpdates = [];
+    const capture = (r) => {
+      const url = new URL(r.url());
+      if (url.origin === api.origin && url.pathname === '/rest/v1/rpc/update_stop_with_color_names' &&
+          r.request().method() === 'POST') captureUpdates.push(r);
+    };
+    page.on('response', capture);
+    await page.route(isReplacement, (route) => route.request().method() === 'POST' ? route.fulfill({
+      status: 500,
+      headers: { 'access-control-allow-origin': web.origin },
+      json: { statusCode: '500', error: 'Internal Server Error', message: injectedMessage },
+    }) : route.continue());
+    try {
+      const failed = page.waitForResponse((r) => isReplacement(new URL(r.url())) &&
+        r.request().method() === 'POST' && r.status() === 500);
+      const banner = expect(semanticText(page, /操作失敗，請稍後再試/), 'the save error is shown')
+        .toBeVisible({ timeout: 10_000 });
+      await tap(page, save);
+      const [response] = await Promise.all([failed, banner]);
+      expect(await response.json()).toMatchObject({ message: injectedMessage });
+      const rows = await Promise.all(captureUpdates.map(async (r) => (await successful(r)).json()));
+      expect(rows).toEqual([
+        expect.objectContaining({ id: photo.stop_id, title: editedTitle }),
+        expect.objectContaining({ id: photo.stop_id, title: originalTitle }),
+      ]);
+    } finally {
+      page.off('response', capture);
+      await page.unroute(isReplacement);
+    }
+  });
+
+  await test.step('fully reload and verify the same stop, photo record and original bytes survive', async () => {
+    // The failed save keeps the edit form open. Reopen the trip first.
+    await page.goto(tripUrl);
+    await expect(dayOne).toBeVisible();
+    const stops = responseFor(page, 'GET', '/rest/v1/stops');
+    const photos = responseFor(page, 'GET', '/rest/v1/stop_photos');
+    const image = responseFor(page, 'GET', `/storage/v1/object/sign/stop-photos/${photo.storage_path}`);
+    await page.reload();
+    const [stopRows, photoRows] = await Promise.all(
+      [stops, photos].map(async (r) => (await successful(await r)).json()),
+    );
+    expect(stopRows.filter((row) => row.id === photo.stop_id)).toEqual([
+      expect.objectContaining({ title: originalTitle }),
+    ]);
+    expect(photoRows.filter((row) => row.stop_id === photo.stop_id)).toEqual([
+      expect.objectContaining({ id: photo.id, storage_path: photo.storage_path, sort_order: photo.sort_order }),
+    ]);
+    await tap(page, dayOne);
+    await expect(stop).toBeVisible();
+    await expect(semanticText(page, new RegExp(editedTitle))).toHaveCount(0);
+    await paintedFixture(page);
+    const restoredImage = await successful(await image);
+    expect((await restoredImage.body()).equals(originalImage)).toBe(true);
+  });
+});

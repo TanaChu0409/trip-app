@@ -51,7 +51,9 @@ and verifies the stop is retained while the thumbnail, row and stored object
 are gone. A fifth lets the first photo reach local Storage and injects a failure
 for the second upload in Chromium. It checks the save error and confirms that
 rollback removes the new stop, its photo row, and the first stored object.
-Both accounts sign in through local Supabase Auth using
+A sixth changes an existing stop and replaces its photo in the form, then fails
+the replacement upload and verifies that reload restores the original title,
+photo record and stored bytes. Both accounts sign in through local Supabase Auth using
 the harness-only Dart entry point, not production Google OAuth. No production
 credentials or deployment are involved. PRs that touch the app, Supabase or
 harness run the same command.
