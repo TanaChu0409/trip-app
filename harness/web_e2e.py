@@ -53,7 +53,7 @@ def main():
             raise RuntimeError("Supabase status did not match the disposable loopback address")
 
         owner_email, owner_password = seed_account(api, status["SERVICE_ROLE_KEY"])
-        viewer_email, viewer_password = seed_account(api, status["SERVICE_ROLE_KEY"])
+        invitee_email, invitee_password = seed_account(api, status["SERVICE_ROLE_KEY"])
         # Supply only the anon key to Flutter; the local admin credential never
         # reaches the browser, build arguments or test artifacts.
         app = ROOT / "app"
@@ -68,8 +68,8 @@ def main():
                 f"--dart-define=INVITE_BASE_URL={web}/",
                 f"--dart-define=TRIP_E2E_OWNER_EMAIL={owner_email}",
                 f"--dart-define=TRIP_E2E_OWNER_PASSWORD={owner_password}",
-                f"--dart-define=TRIP_E2E_VIEWER_EMAIL={viewer_email}",
-                f"--dart-define=TRIP_E2E_VIEWER_PASSWORD={viewer_password}",
+                f"--dart-define=TRIP_E2E_INVITEE_EMAIL={invitee_email}",
+                f"--dart-define=TRIP_E2E_INVITEE_PASSWORD={invitee_password}",
                 env=db.env, cwd=app,
             )
             env = dict(

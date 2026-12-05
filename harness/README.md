@@ -36,12 +36,14 @@ bash harness/verify.sh web
 
 On Linux, use `npx playwright install --with-deps chromium` if browser system
 libraries are missing. The harness starts an isolated local Supabase Auth/API
-stack and local web server, creates separate disposable owner and viewer
+stack and local web server, creates separate disposable owner and invitee
 accounts, and drives Chromium through the normal trip UI. One scenario verifies
 that moving a stop persists after a full page reload. Another uses separate
 browser sessions to create and accept a read-only invite, checks that the viewer
 cannot add stops in the UI or through the local API, and confirms an owner
-addition is visible to the viewer after reload. Both accounts sign in through
-local Supabase Auth using the harness-only Dart entry point, not production
-Google OAuth. No production credentials or deployment are involved. PRs that
+addition is visible to the viewer after reload. A third uses an editor invite,
+checks that the invitee can add and update a stop without owner-only invitation
+management, and verifies the owner sees the change after reload. Both accounts
+sign in through local Supabase Auth using the harness-only Dart entry point,
+not production Google OAuth. No production credentials or deployment are involved. PRs that
 touch the app, Supabase or harness run the same command.

@@ -24,7 +24,7 @@ function semanticText(page, value) {
   return page.getByText(value, options).or(page.getByLabel(value, options)).first();
 }
 
-async function enterText(page, field, value) {
+async function enterText(page, field, value, { replace = false } = {}) {
   const editor = field.first();
   await tap(page, editor);
   await expect(editor).toBeFocused();
@@ -32,6 +32,7 @@ async function enterText(page, field, value) {
   // before the TextField attaches its input configuration. Both forms here
   // use Flutter's default autocorrect=true; the dormant field has it off.
   await expect(editor).toHaveAttribute('autocorrect', 'on');
+  if (replace) await editor.press('ControlOrMeta+A');
   await page.keyboard.insertText(value);
   await expect(editor).toHaveValue(value);
 }
@@ -69,6 +70,58 @@ async function addStop(page, title) {
   const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
   await tap(page, page.getByRole('button', { name: '儲存地點' }));
   return (await successful(await created)).json();
+}
+
+async function createInvite(owner, permission) {
+  await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
+  await tap(owner, semanticText(owner, '分享連結'));
+  await tap(owner, semanticText(owner, permission === 'viewer' ? '唯讀' : '可編輯'));
+  const created = responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link');
+  await tap(owner, owner.getByRole('button', { name: '產生邀請連結' }));
+  const result = await (await successful(await created)).json();
+  expect(result).toMatchObject({ status: 'success', permission });
+  expect(result.token).toMatch(/^[0-9a-f]{64}$/);
+  // Flutter renders SelectableText on canvas, not as ordinary DOM text.
+  // Use the app's Copy Link action and validate the link the user gets.
+  await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: web.origin,
+  });
+  await owner.bringToFront();
+  await tap(owner, owner.getByRole('button', { name: '複製連結', exact: true }));
+  // The transient Flutter snackbar is not a reliable DOM signal. Check
+  // the actual clipboard contents rather than an accessibility notice.
+  const expected = new URL(web);
+  expected.searchParams.set('invite', result.token);
+  let copied;
+  await expect.poll(async () => {
+    copied = await owner.evaluate(() => navigator.clipboard.readText());
+    return copied;
+  }, { message: 'browser clipboard contains the generated invitation' }).toBe(expected.href);
+  const link = new URL(copied);
+  expect(link.origin).toBe(web.origin);
+  expect(link.pathname).toBe('/');
+  expect(link.searchParams.get('invite')).toBe(result.token);
+  return link;
+}
+
+async function acceptInvite(invitee, { url, permission, title, ownerAuth }) {
+  const auth = await signIn(invitee, 'invitee', url);
+  expect(auth.user.id).not.toBe(ownerAuth.user.id);
+  const permissionLabel = permission === 'viewer' ? '唯讀' : '可編輯';
+  await expect(semanticText(invitee, `加入權限：${permissionLabel}`)).toBeVisible();
+  const accepted = responseFor(invitee, 'POST', '/rest/v1/rpc/accept_trip_invite_link');
+  await tap(invitee, invitee.getByRole('button', { name: '確認加入' }));
+  const result = await (await successful(await accepted)).json();
+  expect(result).toMatchObject({ status: 'success', permission });
+  expect(result.trip_id).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(semanticText(invitee, title)).toBeVisible();
+  return { auth, tripId: result.trip_id };
+}
+
+async function closeInviteSheet(owner) {
+  // Tap the modal backdrop, then wait for the sheet to disappear.
+  await owner.mouse.click(30, 50);
+  await expect(owner.getByRole('button', { name: '重設連結並套用權限' })).not.toBeVisible();
 }
 
 test('a moved stop stays on day two after a full browser reload', async ({ page }) => {
@@ -135,55 +188,20 @@ test('an invited viewer can read the shared trip but only the owner can add a st
     await addStop(owner, existingStop);
     await expect(owner.getByRole('button', { name: new RegExp(existingStop) })).toBeVisible();
 
-    const inviteUrl = await test.step('owner generates a viewer invitation', async () => {
-      await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
-      await tap(owner, semanticText(owner, '分享連結'));
-      await tap(owner, semanticText(owner, '唯讀'));
-      const created = responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link');
-      await tap(owner, owner.getByRole('button', { name: '產生邀請連結' }));
-      const result = await (await successful(await created)).json();
-      expect(result).toMatchObject({ status: 'success', permission: 'viewer' });
-      expect(result.token).toMatch(/^[0-9a-f]{64}$/);
-      // Flutter renders SelectableText on canvas, not as ordinary DOM text.
-      // Use the app's Copy Link action and validate the link the user gets.
-      await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
-        origin: web.origin,
-      });
-      await owner.bringToFront();
-      await tap(owner, owner.getByRole('button', { name: '複製連結', exact: true }));
-      // The transient Flutter snackbar is not a reliable DOM signal. Check
-      // the actual clipboard contents rather than an accessibility notice.
-      const expected = new URL(web);
-      expected.searchParams.set('invite', result.token);
-      let copied;
-      await expect.poll(async () => {
-        copied = await owner.evaluate(() => navigator.clipboard.readText());
-        return copied;
-      }, { message: 'browser clipboard contains the generated invitation' }).toBe(expected.href);
-      const link = new URL(copied);
-      expect(link.origin).toBe(web.origin);
-      expect(link.pathname).toBe('/');
-      expect(link.searchParams.get('invite')).toBe(result.token);
-      return link;
-    });
+    const inviteUrl = await test.step('owner generates a viewer invitation', () =>
+      createInvite(owner, 'viewer'));
 
-    const { viewerAuth, tripId } = await test.step('a different account opens and accepts the link', async () => {
-      const viewerAuth = await signIn(viewer, 'viewer', inviteUrl);
-      expect(viewerAuth.user.id).not.toBe(ownerAuth.user.id);
-      await expect(semanticText(viewer, '加入權限：唯讀')).toBeVisible();
-      const accepted = responseFor(viewer, 'POST', '/rest/v1/rpc/accept_trip_invite_link');
-      await tap(viewer, viewer.getByRole('button', { name: '確認加入' }));
-      const result = await (await successful(await accepted)).json();
-      expect(result).toMatchObject({ status: 'success', permission: 'viewer' });
-      expect(result.trip_id).toMatch(/^[0-9a-f-]{36}$/);
-      await expect(semanticText(viewer, title)).toBeVisible();
+    const { auth: viewerAuth, tripId } = await test.step('a different account opens and accepts the link', async () => {
+      const accepted = await acceptInvite(viewer, {
+        url: inviteUrl, permission: 'viewer', title, ownerAuth,
+      });
       await expect(semanticText(viewer, /你目前僅限查看此旅程/)).toBeVisible();
       await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
       // Read-only stop cards expose one semantic string with the title
       // and a read-only hint, not a standalone title element.
       await expect(semanticText(viewer, new RegExp(`^${existingStop}\\s+此旅程僅限查看`))).toBeVisible();
       await expect(viewer.getByRole('button', { name: '新增地點', exact: true })).toHaveCount(0);
-      return { viewerAuth, tripId: result.trip_id };
+      return accepted;
     });
 
     await test.step('disposable Supabase denies writes to the accepted viewer', async () => {
@@ -216,9 +234,7 @@ test('an invited viewer can read the shared trip but only the owner can add a st
     });
 
     await test.step('the owner can add a stop and the viewer sees it after reload', async () => {
-      // The invitation sheet is modal; tap its backdrop before adding a stop.
-      await owner.mouse.click(30, 50);
-      await expect(owner.getByRole('button', { name: '重設連結並套用權限' })).not.toBeVisible();
+      await closeInviteSheet(owner);
       await addStop(owner, newStop);
       await viewer.reload();
       await tap(viewer, viewer.getByRole('tab', { name: /第一天/ }));
@@ -227,5 +243,72 @@ test('an invited viewer can read the shared trip but only the owner can add a st
     });
   } finally {
     await viewerContext.close();
+  }
+});
+
+test('an invited editor can add and update stops without owner invitation privileges', async ({
+  page: owner, browser,
+}) => {
+  test.setTimeout(90_000);
+  const title = 'Harness Editor Trip';
+  const initialTitle = 'Harness Editor Station';
+  const updatedTitle = 'Harness Editor Riverside';
+  const editorContext = await browser.newContext();
+  try {
+    const editor = await editorContext.newPage();
+    const ownerAuth = await signIn(owner, 'owner');
+    await createTrip(owner, title);
+    const url = await test.step('owner generates an editor invitation', () =>
+      createInvite(owner, 'editor'));
+    await closeInviteSheet(owner);
+
+    const { auth: editorAuth, tripId } = await test.step('editor accepts in a separate browser session', async () => {
+      const accepted = await acceptInvite(editor, { url, permission: 'editor', title, ownerAuth });
+      await expect(semanticText(editor, /協作模式/)).toBeVisible();
+      return accepted;
+    });
+
+    const stopId = await test.step('editor adds a stop and changes its title', async () => {
+      await addStop(editor, initialTitle);
+      await tap(editor, editor.getByRole('tab', { name: /第一天/ }));
+      await tap(editor, editor.getByRole('button', { name: new RegExp(initialTitle) }));
+      await enterText(editor, editor.getByRole('textbox', { name: /地點名稱/ }), updatedTitle, { replace: true });
+      const updated = responseFor(editor, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
+      await tap(editor, editor.getByRole('button', { name: '儲存地點' }));
+      const row = await (await successful(await updated)).json();
+      expect(row).toMatchObject({ id: expect.any(String), title: updatedTitle });
+      return row.id;
+    });
+
+    await test.step('editor has no invitation-management controls or API access', async () => {
+      await expect(editor.getByRole('button', { name: '邀請成員', exact: true })).toHaveCount(0);
+      await tap(editor, editor.getByRole('button', { name: '旅程操作', exact: true }));
+      await expect(semanticText(editor, '退出旅程')).toBeVisible();
+      await expect(semanticText(editor, '成員管理')).toHaveCount(0);
+      for (const [auth, status] of [[ownerAuth, 'success'], [editorAuth, 'not_owner']]) {
+        const result = await fetch(new URL('/rest/v1/rpc/get_trip_invite_link', api), {
+          method: 'POST',
+          headers: { apikey: anonKey, Authorization: `Bearer ${auth.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_trip_id: tripId }),
+          redirect: 'error',
+        });
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({ status });
+      }
+    });
+
+    await test.step('owner sees the updated stop after a real browser reload', async () => {
+      const stops = responseFor(owner, 'GET', '/rest/v1/stops');
+      await owner.reload();
+      const rows = await (await successful(await stops)).json();
+      expect(rows.filter((row) => row.id === stopId)).toEqual([
+        expect.objectContaining({ title: updatedTitle }),
+      ]);
+      await tap(owner, owner.getByRole('tab', { name: /第一天/ }));
+      await expect(owner.getByRole('button', { name: new RegExp(updatedTitle) })).toBeVisible();
+      await expect(owner.getByRole('button', { name: new RegExp(initialTitle) })).toHaveCount(0);
+    });
+  } finally {
+    await editorContext.close();
   }
 });
