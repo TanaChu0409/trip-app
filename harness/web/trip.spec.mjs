@@ -313,6 +313,75 @@ test('an invited editor can add and update stops without owner invitation privil
   }
 });
 
+// Flutter lazily lays out the form's lower sections as the user scrolls.
+async function revealInForm(page, button) {
+  const { width, height } = page.viewportSize();
+  const x = width / 2;
+  const y = height * 0.7;
+  await page.mouse.move(x, y);
+  await expect(async () => {
+    const bounds = await button.boundingBox();
+    if (bounds && bounds.y + bounds.height / 2 > 100 &&
+        bounds.y + bounds.height / 2 < height - 20) return;
+    await page.mouse.wheel(0, 300);
+    throw new Error('Waiting for the photo form control to scroll into view');
+  }).toPass({ timeout: 10_000, intervals: [250] });
+}
+
+// CanvasKit paints the thumbnail into the canvas. Detect the fixture's
+// distinctive solid magenta rather than requiring a DOM image or a golden.
+async function fixtureBounds(page, minPixels = 41) {
+  const screenshot = await page.screenshot({ timeout: 3_000, scale: 'css' });
+  return page.evaluate(async ({ encoded, minPixels }) => {
+    const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    try {
+      const scale = 4;
+      const canvas = new OffscreenCanvas(Math.ceil(bitmap.width / scale), Math.ceil(bitmap.height / scale));
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      let top = canvas.height;
+      let right = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] <= 230 || data[i + 1] >= 25 || data[i + 2] <= 190) continue;
+        count++;
+        top = Math.min(top, Math.floor(i / 4 / canvas.width));
+        right = Math.max(right, (i / 4) % canvas.width + 1);
+      }
+      return count >= minPixels ? {
+        top: top * bitmap.height / canvas.height,
+        right: right * bitmap.width / canvas.width,
+      } : null;
+    } finally {
+      bitmap.close();
+    }
+  }, { encoded: screenshot.toString('base64'), minPixels });
+}
+
+async function paintedFixture(page, minPixels) {
+  let bounds;
+  await expect.poll(async () => {
+    bounds = await fixtureBounds(page, minPixels);
+    return bounds !== null;
+  }, { message: 'the synthetic magenta photo is painted on the Flutter canvas' }).toBe(true);
+  return bounds;
+}
+
+async function chooseFixturePhoto(page, name = 'harness-stop-photo.png') {
+  const addPhoto = page.getByRole('button', { name: '新增照片', exact: true });
+  await revealInForm(page, addPhoto);
+  const chooser = page.waitForEvent('filechooser');
+  await tap(page, addPhoto);
+  await (await chooser).setFiles({
+    name,
+    mimeType: 'image/png',
+    // Solid 16 × 12 PNG generated for the test; no real photo or metadata.
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGP4znSBJMQwqmFUA3YEANcTVtDI64r/AAAAAElFTkSuQmCC', 'base64'),
+  });
+}
+
 test('a stop photo survives reload, then is removed from the trip and storage', async ({ page }) => {
   test.setTimeout(90_000);
   const stopTitle = 'Harness Photo Stop';
@@ -324,80 +393,15 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
   await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
   await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), stopTitle);
 
-  // Flutter lazily lays out the form's lower sections as the user scrolls.
-  async function revealInForm(button) {
-    const { width, height } = page.viewportSize();
-    const x = width / 2;
-    const y = height * 0.7;
-    await page.mouse.move(x, y);
-    await expect(async () => {
-      const bounds = await button.boundingBox();
-      if (bounds && bounds.y + bounds.height / 2 > 100 &&
-          bounds.y + bounds.height / 2 < height - 20) return;
-      await page.mouse.wheel(0, 300);
-      throw new Error('Waiting for the photo form control to scroll into view');
-    }).toPass({ timeout: 10_000, intervals: [250] });
-  }
-
-  // CanvasKit paints the thumbnail into the canvas. Detect the fixture's
-  // distinctive solid magenta rather than requiring a DOM image or a golden.
-  async function fixtureBounds() {
-    const screenshot = await page.screenshot({ timeout: 3_000, scale: 'css' });
-    return page.evaluate(async (encoded) => {
-      const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      try {
-        const scale = 4;
-        const canvas = new OffscreenCanvas(Math.ceil(bitmap.width / scale), Math.ceil(bitmap.height / scale));
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        let count = 0;
-        let top = canvas.height;
-        let right = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i] <= 230 || data[i + 1] >= 25 || data[i + 2] <= 190) continue;
-          count++;
-          top = Math.min(top, Math.floor(i / 4 / canvas.width));
-          right = Math.max(right, (i / 4) % canvas.width + 1);
-        }
-        return count > 40 ? {
-          top: top * bitmap.height / canvas.height,
-          right: right * bitmap.width / canvas.width,
-        } : null;
-      } finally {
-        bitmap.close();
-      }
-    }, screenshot.toString('base64'));
-  }
-
-  async function paintedFixture() {
-    let bounds;
-    await expect.poll(async () => {
-      bounds = await fixtureBounds();
-      return bounds !== null;
-    }, { message: 'the synthetic magenta photo is painted on the Flutter canvas' }).toBe(true);
-    return bounds;
-  }
-
   const save = page.getByRole('button', { name: '儲存地點' });
   await test.step('choose a synthetic PNG through the real photo picker', async () => {
-    const addPhoto = page.getByRole('button', { name: '新增照片', exact: true });
-    await revealInForm(addPhoto);
-    const chooser = page.waitForEvent('filechooser');
-    await tap(page, addPhoto);
-    await (await chooser).setFiles({
-      name: 'harness-stop-photo.png',
-      mimeType: 'image/png',
-      // Solid 16 × 12 PNG generated for the test; no real photo or metadata.
-      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGP4znSBJMQwqmFUA3YEANcTVtDI64r/AAAAAElFTkSuQmCC', 'base64'),
-    });
-    await revealInForm(save);
-    await paintedFixture();
+    await chooseFixturePhoto(page);
+    await revealInForm(page, save);
+    await paintedFixture(page);
   });
 
   const photo = await test.step('save the stop and record its uploaded photo row', async () => {
-    await revealInForm(save);
+    await revealInForm(page, save);
     const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
     const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
     await tap(page, save);
@@ -448,7 +452,7 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
       }
     }, base64);
     expect(size).toEqual([16, 12]);
-    await paintedFixture();
+    await paintedFixture(page);
     return image.url();
   });
 
@@ -458,12 +462,12 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
     // The card also has a photo-preview gesture. Click its title area.
     await page.mouse.click(card.x + card.width / 2, card.y + 24);
     await expect(semanticText(page, '編輯地點')).toBeVisible();
-    await revealInForm(save);
-    const thumbnail = await paintedFixture();
+    await revealInForm(page, save);
+    const thumbnail = await paintedFixture(page);
     // Flutter paints the thumbnail's unlabeled close icon at its upper-right
     // corner. Use the fixture bounds, not an absolute viewport coordinate.
     await page.mouse.click(thumbnail.right - 12, thumbnail.top + 12);
-    await expect.poll(fixtureBounds, { message: 'the pending removal hides the edit thumbnail' }).toBeNull();
+    await expect.poll(() => fixtureBounds(page), { message: 'the pending removal hides the edit thumbnail' }).toBeNull();
 
     const removedObject = responseFor(page, 'DELETE', '/storage/v1/object/stop-photos');
     const removedRow = responseFor(page, 'DELETE', '/rest/v1/stop_photos');
@@ -482,14 +486,143 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
     await tap(page, page.getByRole('tab', { name: /第一天/ }));
     // With the child photo control gone, the card is exposed as a button.
     await expect(page.getByRole('button', { name: new RegExp(stopTitle) })).toBeVisible();
-    expect(await fixtureBounds()).toBeNull();
+    expect(await fixtureBounds(page)).toBeNull();
 
-    // The original signed URL read this exact private object just before
-    // deletion. Fetch outside Chromium so its image cache cannot mask removal.
-    const missing = await fetch(signedImageUrl, { redirect: 'error', cache: 'no-store' });
-    expect([400, 404]).toContain(missing.status);
-    const body = await missing.json();
-    expect([body.code, body.error, body.message].filter(Boolean).join(' '))
-      .toMatch(/NoSuchKey|not[_ ]found|does not exist/i);
+    await expectStoredPhotoMissing(signedImageUrl);
+  });
+});
+
+async function expectStoredPhotoMissing(signedImageUrl) {
+  // Use the same signed URL, outside Chromium's image cache and without
+  // rerunning authorization against a stop that may itself have been removed.
+  const missing = await fetch(signedImageUrl, { redirect: 'error', cache: 'no-store' });
+  expect([400, 404]).toContain(missing.status);
+  const body = await missing.json();
+  expect([body.code, body.error, body.message].filter(Boolean).join(' '))
+    .toMatch(/NoSuchKey|not[_ ]found|does not exist/i);
+}
+
+test('a failed second photo upload rolls back the new stop and its first photo', async ({ page }) => {
+  test.setTimeout(90_000);
+  const stopTitle = 'Harness Rolled Back Photo Stop';
+  const keptTitle = 'Harness Unrelated Stop';
+  const owner = await signIn(page, 'owner');
+  await createTrip(page, 'Harness Photo Rollback Trip');
+  await addStop(page, keptTitle);
+  const keptStop = page.getByRole('button', { name: new RegExp(keptTitle) });
+  await expect(keptStop).toBeVisible();
+  const tripUrl = page.url();
+  const dayOne = page.getByRole('tab', { name: /第一天/ });
+  await tap(page, dayOne);
+  await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+  await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), stopTitle);
+  const save = page.getByRole('button', { name: '儲存地點' });
+
+  await test.step('choose two synthetic photos through the real Flutter picker', async () => {
+    await chooseFixturePhoto(page, 'harness-first-photo.png');
+    await revealInForm(page, save);
+    await paintedFixture(page);
+    await chooseFixturePhoto(page, 'harness-second-photo.png');
+    await revealInForm(page, save);
+    // At the scanner's 4px sampling scale, one 90px thumbnail has at
+    // most ~530 samples; 700 requires both pending thumbnails to paint.
+    await paintedFixture(page, 700);
+  });
+
+  const uploadPrefix = `/storage/v1/object/stop-photos/${owner.user.id}/`;
+  const uploadUrl = (url) => url.origin === api.origin && url.pathname.startsWith(uploadPrefix);
+  const signPrefix = `/storage/v1/object/sign/stop-photos/${owner.user.id}/`;
+  const injectedMessage = 'Harness injected second image upload failure';
+  const gate = Promise.withResolvers();
+  let firstUpload;
+  let signedImageUrl;
+  let savedStop;
+  let savedPhoto;
+
+  await page.route(uploadUrl, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const path = new URL(route.request().url()).pathname;
+    firstUpload ??= path;
+    if (path === firstUpload) return route.continue();
+    await gate.promise;
+    return route.fulfill({
+      status: 500,
+      headers: { 'access-control-allow-origin': web.origin },
+      json: { statusCode: '500', error: 'Internal Server Error', message: injectedMessage },
+    });
+  });
+
+  try {
+    await test.step('prove the first photo is stored before allowing the second upload to fail', async () => {
+      const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
+      const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
+      const signed = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.origin === api.origin && url.pathname.startsWith(signPrefix) &&
+          response.request().method() === 'POST';
+      });
+      await tap(page, save);
+      const [stop, photo, signing] = await Promise.all(
+        [created, inserted, signed].map(async (response) => (await successful(await response)).json()),
+      );
+      savedStop = stop;
+      savedPhoto = photo;
+      expect(savedStop).toMatchObject({ id: expect.any(String), title: stopTitle });
+      expect(savedPhoto).toMatchObject({ id: expect.any(String), stop_id: savedStop.id, sort_order: 0 });
+      expect(firstUpload).toBe(`/storage/v1/object/stop-photos/${savedPhoto.storage_path}`);
+      const signedPath = new URL(signing.signedURL, api);
+      expect(signedPath.origin).toBe(api.origin);
+      const signedToken = signedPath.searchParams.get('token');
+      expect(signedToken).toBeTruthy();
+      const url = new URL(`/storage/v1/object/sign/stop-photos/${savedPhoto.storage_path}`, api);
+      url.searchParams.set('token', signedToken);
+      signedImageUrl = url.href;
+      const stored = await fetch(signedImageUrl, { redirect: 'error', cache: 'no-store' });
+      expect(stored.status).toBe(200);
+      expect(stored.headers.get('content-type')).toMatch(/^image\/jpeg\b/i);
+      expect((await stored.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    });
+
+    await test.step('release the injected failure and verify the rollback requests and visible error', async () => {
+      const failed = page.waitForResponse((r) => uploadUrl(new URL(r.url())) &&
+        r.request().method() === 'POST' && r.status() === 500);
+      const deleteObject = responseFor(page, 'DELETE', '/storage/v1/object/stop-photos');
+      const deletePhotoRow = responseFor(page, 'DELETE', '/rest/v1/stop_photos');
+      const deleteStopRow = responseFor(page, 'DELETE', '/rest/v1/stops');
+      const banner = expect(semanticText(page, /操作失敗，請稍後再試/), 'the current save error is shown')
+        .toBeVisible({ timeout: 10_000 });
+      gate.resolve();
+      const [failure, object, photoRow, stopRow] = await Promise.all([
+        failed, deleteObject.then(successful), deletePhotoRow.then(successful), deleteStopRow.then(successful), banner,
+      ]);
+      expect(new URL(failure.url()).pathname).not.toBe(firstUpload);
+      expect(await failure.json()).toMatchObject({ message: injectedMessage });
+      expect(object.request().postDataJSON()).toEqual({ prefixes: [savedPhoto.storage_path] });
+      expect(new URL(photoRow.url()).searchParams.get('id')).toBe(`eq.${savedPhoto.id}`);
+      expect(new URL(stopRow.url()).searchParams.get('id')).toBe(`eq.${savedStop.id}`);
+    });
+  } finally {
+    gate.resolve();
+    await page.unroute(uploadUrl);
+  }
+
+  await test.step('reopen and reload the trip; no partial stop, rows or file remain', async () => {
+    // The error leaves the editor open. Return to the trip before reloading.
+    await page.goto(tripUrl);
+    await expect(dayOne).toBeVisible();
+    await page.reload();
+    await tap(page, dayOne);
+    await expect(keptStop).toBeVisible();
+    await expect(semanticText(page, new RegExp(stopTitle))).toHaveCount(0);
+
+    const headers = { apikey: anonKey, Authorization: `Bearer ${owner.access_token}` };
+    for (const [table, filter] of [['stops', 'id'], ['stop_photos', 'stop_id']]) {
+      const url = new URL(`/rest/v1/${table}`, api);
+      url.search = new URLSearchParams({ [filter]: `eq.${savedStop.id}`, select: 'id' });
+      const rows = await fetch(url, { headers, redirect: 'error' });
+      expect(rows.status).toBe(200);
+      expect(await rows.json()).toEqual([]);
+    }
+    await expectStoredPhotoMissing(signedImageUrl);
   });
 });
