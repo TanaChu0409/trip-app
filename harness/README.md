@@ -46,7 +46,9 @@ checks that the invitee can add and update a stop without owner-only invitation
 management, and verifies the owner sees the change after reload. A fourth
 selects a synthetic PNG in the browser, saves it through the app to disposable
 Supabase Storage, and verifies the same photo row and rendered thumbnail after
-a full page reload. Both accounts sign in through local Supabase Auth using
+a full page reload. It then deletes the photo through the edit form, reloads,
+and verifies the stop is retained while the thumbnail, row and stored object
+are gone. Both accounts sign in through local Supabase Auth using
 the harness-only Dart entry point, not production Google OAuth. No production
 credentials or deployment are involved. PRs that touch the app, Supabase or
 harness run the same command.
