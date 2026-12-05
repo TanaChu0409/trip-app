@@ -315,7 +315,9 @@ test('an invited editor can add and update stops without owner invitation privil
 
 test('an uploaded stop photo is fetched and decodes after a full reload', async ({ page }) => {
   const stopTitle = 'Harness Photo Stop';
-  const stop = page.getByRole('button', { name: new RegExp(stopTitle) });
+  // The thumbnail adds its own interactive control, so Flutter exposes
+  // the named photo-bearing stop as a group rather than one button.
+  const stop = page.getByRole('group', { name: new RegExp(`^${stopTitle}\\s`) });
   const owner = await signIn(page, 'owner');
   await createTrip(page, 'Harness Photo Trip');
   await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
