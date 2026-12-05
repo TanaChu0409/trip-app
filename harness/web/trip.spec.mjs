@@ -312,3 +312,125 @@ test('an invited editor can add and update stops without owner invitation privil
     await editorContext.close();
   }
 });
+
+test('an uploaded stop photo is fetched and decodes after a full reload', async ({ page }) => {
+  const stopTitle = 'Harness Photo Stop';
+  // The thumbnail adds its own interactive control, so Flutter exposes
+  // the named photo-bearing stop as a group rather than one button.
+  const stop = page.getByRole('group', { name: new RegExp(`^${stopTitle}\\s`) });
+  const owner = await signIn(page, 'owner');
+  await createTrip(page, 'Harness Photo Trip');
+  await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+  await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), stopTitle);
+
+  // Flutter lazily lays out the form's lower sections as the user scrolls.
+  async function revealInForm(button) {
+    const { width, height } = page.viewportSize();
+    const x = width / 2;
+    const y = height * 0.7;
+    await page.mouse.move(x, y);
+    await expect(async () => {
+      const bounds = await button.boundingBox();
+      if (bounds && bounds.y + bounds.height / 2 > 100 &&
+          bounds.y + bounds.height / 2 < height - 20) return;
+      await page.mouse.wheel(0, 300);
+      throw new Error('Waiting for the photo form control to scroll into view');
+    }).toPass({ timeout: 10_000, intervals: [250] });
+  }
+
+  // CanvasKit paints the thumbnail into the canvas. Detect the fixture's
+  // distinctive solid magenta rather than requiring a DOM image or a golden.
+  async function expectFixturePainted() {
+    await expect.poll(async () => {
+      const screenshot = await page.screenshot({ timeout: 3_000 });
+      return page.evaluate(async (encoded) => {
+        const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        try {
+          const canvas = new OffscreenCanvas(Math.ceil(bitmap.width / 4), Math.ceil(bitmap.height / 4));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          let matched = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 230 && data[i + 1] < 25 && data[i + 2] > 190) matched++;
+          }
+          return matched;
+        } finally {
+          bitmap.close();
+        }
+      }, screenshot.toString('base64'));
+    }, { message: 'the synthetic magenta photo is painted on the Flutter canvas' }).toBeGreaterThan(40);
+  }
+
+  const save = page.getByRole('button', { name: '儲存地點' });
+  await test.step('choose a synthetic PNG through the real photo picker', async () => {
+    const addPhoto = page.getByRole('button', { name: '新增照片', exact: true });
+    await revealInForm(addPhoto);
+    const chooser = page.waitForEvent('filechooser');
+    await tap(page, addPhoto);
+    await (await chooser).setFiles({
+      name: 'harness-stop-photo.png',
+      mimeType: 'image/png',
+      // Solid 16 × 12 PNG generated for the test; no real photo or metadata.
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGP4znSBJMQwqmFUA3YEANcTVtDI64r/AAAAAElFTkSuQmCC', 'base64'),
+    });
+    await revealInForm(save);
+    await expectFixturePainted();
+  });
+
+  const photo = await test.step('save the stop and record its uploaded photo row', async () => {
+    await revealInForm(save);
+    const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
+    const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
+    await tap(page, save);
+    const [savedStop, savedPhoto] = await Promise.all(
+      [created, inserted].map(async (pending) => (await successful(await pending)).json()),
+    );
+    expect(savedStop).toMatchObject({ id: expect.any(String), title: stopTitle });
+    expect(savedPhoto).toMatchObject({
+      id: expect.any(String), stop_id: savedStop.id, sort_order: 0,
+      storage_path: expect.any(String),
+    });
+    const [userId, tripId, stopId, file, ...extra] = savedPhoto.storage_path.split('/');
+    expect(userId).toBe(owner.user.id);
+    expect(tripId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(stopId).toBe(savedStop.id);
+    expect(file).toMatch(/^[0-9a-f-]{36}\.jpg$/);
+    expect(extra).toEqual([]);
+    await expect(stop).toBeVisible();
+    return savedPhoto;
+  });
+
+  await test.step('reload, match the photo row, and decode the image requested by the stop card', async () => {
+    const reloadedRows = responseFor(page, 'GET', '/rest/v1/stop_photos');
+    const reloadedImage = responseFor(page, 'GET', `/storage/v1/object/sign/stop-photos/${photo.storage_path}`);
+    await page.reload();
+    const rows = await (await successful(await reloadedRows)).json();
+    expect(rows.filter((row) => row.stop_id === photo.stop_id)).toEqual([
+      expect.objectContaining({
+        id: photo.id, storage_path: photo.storage_path, sort_order: 0,
+      }),
+    ]);
+    await tap(page, page.getByRole('tab', { name: /第一天/ }));
+    await expect(stop).toBeVisible();
+
+    // Flutter Web paints the thumbnail on a canvas, not as a DOM <img>.
+    // Use the actual browser response for this object's signed URL, not a
+    // test fetch, and verify the image bytes are valid in Chromium.
+    const image = await successful(await reloadedImage);
+    expect(image.headers()['content-type']).toMatch(/^image\/jpeg\b/i);
+    const base64 = (await image.body()).toString('base64');
+    const size = await page.evaluate(async (encoded) => {
+      const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+      try {
+        return [bitmap.width, bitmap.height];
+      } finally {
+        bitmap.close();
+      }
+    }, base64);
+    expect(size).toEqual([16, 12]);
+    await expectFixturePainted();
+  });
+});
