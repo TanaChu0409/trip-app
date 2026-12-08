@@ -72,6 +72,67 @@ async function addStop(page, title) {
   return (await successful(await created)).json();
 }
 
+test('mobile quick add saves with the selected day and optional details survive collapsing', async ({ page }) => {
+  const title = 'Harness Quick Add Stop';
+  const mapUrl = 'https://maps.example.com/quick-stop';
+  const note = 'Arrive at the side entrance';
+  const save = page.getByRole('button', { name: '儲存地點' });
+  await signIn(page, 'owner');
+  await createTrip(page, 'Harness Mobile Quick Add Trip');
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  await tap(page, page.getByRole('tab', { name: /第二天/ }));
+  await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+  await expect(page.getByRole('button', { name: /第二天.*·/ })).toBeVisible();
+  await expect(save).toBeInViewport();
+  await expect(page.getByRole('textbox', { name: /備註/ })).toHaveCount(0);
+  await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), title);
+  await enterText(page, page.getByRole('textbox', { name: /地圖連結/ }), mapUrl);
+  const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
+  await tap(page, save);
+  const saved = await (await successful(await created)).json();
+  expect(saved).toMatchObject({ title, map_url: mapUrl, time: null });
+  const map = page.getByRole('button', { name: '開啟地圖', exact: true });
+  await expect(map).toBeInViewport();
+  const editStop = async () => {
+    await expect(map).toBeInViewport();
+    const box = await map.boundingBox();
+    if (!box) throw new Error('The map button has no bounds');
+    // The map control has its own action; tap the body of its stop card.
+    await page.mouse.click(box.x + box.width / 2, box.y - 24);
+    await expect(semanticText(page, '編輯地點')).toBeVisible();
+  };
+
+  await test.step('set a note, collapse it, and persist it', async () => {
+    await editStop();
+    await openMoreOptions(page);
+    const noteField = page.getByRole('textbox', { name: /備註/ });
+    await revealInForm(page, noteField);
+    await enterText(page, noteField, note);
+    const collapse = page.getByRole('button', { name: '收合更多選項' });
+    await page.mouse.move(195, 460);
+    await expect(async () => {
+      await page.mouse.wheel(0, -600);
+      await expect(collapse).toBeInViewport({ timeout: 800 });
+    }).toPass({ timeout: 5000 });
+    await tap(page, collapse);
+    await expect(noteField).toHaveCount(0);
+    await expect(save).toBeInViewport();
+    const updated = responseFor(page, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
+    await tap(page, save);
+    expect(await (await successful(await updated)).json()).toMatchObject({ id: saved.id, note });
+  });
+
+  await test.step('edit without ever expanding and preserve the saved note', async () => {
+    await editStop();
+    await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), title + ' edited', { replace: true });
+    const updated = responseFor(page, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
+    await tap(page, save);
+    expect(await (await successful(await updated)).json())
+      .toMatchObject({ id: saved.id, title: title + ' edited', note, map_url: mapUrl, day_id: saved.day_id });
+  });
+});
+
 async function createInvite(owner, permission) {
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
   await tap(owner, semanticText(owner, '分享連結'));
@@ -313,7 +374,11 @@ test('an invited editor can add and update stops without owner invitation privil
   }
 });
 
-// Flutter lazily lays out the form's lower sections as the user scrolls.
+async function openMoreOptions(page) {
+  await tap(page, page.getByRole('button', { name: '更多選項', exact: true }));
+}
+
+// The photo controls are in the scrollable advanced section.
 async function revealInForm(page, button) {
   const { width, height } = page.viewportSize();
   const x = width / 2;
@@ -322,8 +387,8 @@ async function revealInForm(page, button) {
   await expect(async () => {
     const bounds = await button.boundingBox();
     if (bounds && bounds.y + bounds.height / 2 > 100 &&
-        bounds.y + bounds.height / 2 < height - 20) return;
-    await page.mouse.wheel(0, 300);
+        bounds.y + bounds.height / 2 < height - 125) return;
+    await page.mouse.wheel(0, 140);
     throw new Error('Waiting for the photo form control to scroll into view');
   }).toPass({ timeout: 10_000, intervals: [250] });
 }
@@ -395,13 +460,12 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
 
   const save = page.getByRole('button', { name: '儲存地點' });
   await test.step('choose a synthetic PNG through the real photo picker', async () => {
+    await openMoreOptions(page);
     await chooseFixturePhoto(page);
-    await revealInForm(page, save);
     await paintedFixture(page);
   });
 
   const photo = await test.step('save the stop and record its uploaded photo row', async () => {
-    await revealInForm(page, save);
     const created = responseFor(page, 'POST', '/rest/v1/rpc/create_stop_with_color_names');
     const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
     await tap(page, save);
@@ -462,7 +526,8 @@ test('a stop photo survives reload, then is removed from the trip and storage', 
     // The card also has a photo-preview gesture. Click its title area.
     await page.mouse.click(card.x + card.width / 2, card.y + 24);
     await expect(semanticText(page, '編輯地點')).toBeVisible();
-    await revealInForm(page, save);
+    await openMoreOptions(page);
+    await revealInForm(page, page.getByRole('button', { name: '新增照片', exact: true }));
     const thumbnail = await paintedFixture(page);
     // Flutter paints the thumbnail's unlabeled close icon at its upper-right
     // corner. Use the fixture bounds, not an absolute viewport coordinate.
@@ -519,11 +584,10 @@ test('a failed second photo upload rolls back the new stop and its first photo',
   const save = page.getByRole('button', { name: '儲存地點' });
 
   await test.step('choose two synthetic photos through the real Flutter picker', async () => {
+    await openMoreOptions(page);
     await chooseFixturePhoto(page, 'harness-first-photo.png');
-    await revealInForm(page, save);
     await paintedFixture(page);
     await chooseFixturePhoto(page, 'harness-second-photo.png');
-    await revealInForm(page, save);
     // At the scanner's 4px sampling scale, one 90px thumbnail has at
     // most ~530 samples; 700 requires both pending thumbnails to paint.
     await paintedFixture(page, 700);
@@ -641,8 +705,8 @@ test('a failed photo replacement restores the existing stop and keeps its origin
   const { photo, originalImage } = await test.step('create a stop and store a real original photograph', async () => {
     await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
     await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), originalTitle);
+    await openMoreOptions(page);
     await chooseFixturePhoto(page, 'harness-original.png');
-    await revealInForm(page, save);
     await paintedFixture(page);
 
     const inserted = responseFor(page, 'POST', '/rest/v1/stop_photos');
@@ -666,12 +730,12 @@ test('a failed photo replacement restores the existing stop and keeps its origin
     await page.mouse.click(card.x + card.width / 2, card.y + 24);
     await expect(semanticText(page, '編輯地點')).toBeVisible();
     await enterText(page, page.getByRole('textbox', { name: /地點名稱/ }), editedTitle, { replace: true });
-    await revealInForm(page, save);
+    await openMoreOptions(page);
+    await revealInForm(page, page.getByRole('button', { name: '新增照片', exact: true }));
     const thumbnail = await paintedFixture(page);
     await page.mouse.click(thumbnail.right - 12, thumbnail.top + 12);
     await expect.poll(() => fixtureBounds(page), { message: 'the original thumbnail was removed from the draft' }).toBeNull();
     await chooseFixturePhoto(page, 'harness-replacement.png');
-    await revealInForm(page, save);
     await paintedFixture(page);
   });
 
