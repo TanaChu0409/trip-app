@@ -33,6 +33,9 @@ class StopFormScreen extends StatefulWidget {
 
 class _StopFormScreenState extends State<StopFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _parkingSectionKey = GlobalKey();
+  final _scrollController = ScrollController();
+  bool _showMoreOptions = false;
   final _titleController = TextEditingController();
   final _timeController = TextEditingController();
   final _noteController = TextEditingController();
@@ -71,6 +74,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
   @override
   void dispose() {
     _tripStore.removeListener(_handleTripStoreChanged);
+    _scrollController.dispose();
     _titleController.dispose();
     _timeController.dispose();
     _noteController.dispose();
@@ -105,10 +109,11 @@ class _StopFormScreenState extends State<StopFormScreen> {
     final trip = _trip;
     final day = _day;
     final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
-    if (_tripStore.isLoading && trip == null) {
+    final stopMissing = _isEditMode && _currentStop == null && !_isSaving;
+    if (_tripStore.isLoading && (trip == null || stopMissing)) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (trip == null || day == null) {
+    if (trip == null || day == null || stopMissing) {
       return Scaffold(
         appBar: AppBar(title: const Text('找不到行程')),
         body: const Center(child: Text('這個行程地點不存在或已被刪除。')),
@@ -120,18 +125,16 @@ class _StopFormScreenState extends State<StopFormScreen> {
       return Scaffold(
         appBar: AppBar(title: const Text('旅程僅限查看')),
         body: Center(
-          child: Text(
-            trip.isArchived ? '旅程已封存，無法編輯地點。' : '你目前僅限查看此旅程，無法編輯地點。',
-          ),
+          child: Text(trip.isArchived ? '旅程已封存，無法編輯地點。' : '你目前僅限查看此旅程，無法編輯地點。'),
         ),
       );
     }
 
+    final selectedDayId = _resolveDayId(trip);
+
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(
-        title: Text(_isEditMode ? '編輯地點' : '新增地點'),
-      ),
+      appBar: AppBar(title: Text(_isEditMode ? '編輯地點' : '新增地點')),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -141,288 +144,72 @@ class _StopFormScreenState extends State<StopFormScreen> {
           ),
         ),
         child: SafeArea(
+          bottom: keyboardInset == 0,
           child: AnimatedPadding(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             padding: EdgeInsets.only(bottom: keyboardInset),
-            child: Form(
-              key: _formKey,
-              child: ListView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
-                children: [
-                  if (_isEditMode)
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('stop-day-${_selectedDayId ?? widget.dayId}'),
-                      initialValue: _selectedDayId ?? widget.dayId,
-                      decoration: const InputDecoration(labelText: '所屬日期'),
-                      items: [for (final item in trip.days) DropdownMenuItem(value: item.id, child: Text('${item.label} · ${item.dateLabel}'))],
-                      onChanged: _isSaving ? null : (value) => setState(() => _selectedDayId = value),
-                    ),
-                  if (_isEditMode) const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.84),
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(day.label,
-                            style: Theme.of(context).textTheme.titleLarge),
-                        const SizedBox(height: 4),
-                        Text('${trip.title} · ${day.dateLabel}'),
-                      ],
+            child: Column(
+              children: [
+                Expanded(
+                  child: Form(
+                    key: _formKey,
+                    child: SingleChildScrollView(
+                      controller: _scrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildBasicFields(context, trip, selectedDayId),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _isSaving
+                                ? null
+                                : () {
+                                    FocusScope.of(context).unfocus();
+                                    setState(
+                                      () =>
+                                          _showMoreOptions = !_showMoreOptions,
+                                    );
+                                  },
+                            icon: Icon(
+                              _showMoreOptions
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                            ),
+                            label: Text(_showMoreOptions ? '收合更多選項' : '更多選項'),
+                          ),
+                          if (_showMoreOptions) ...[
+                            const SizedBox(height: 8),
+                            ..._buildMoreOptions(context, trip),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  _buildSectionCard(
-                    context,
-                    title: '地點資訊',
-                    children: [
-                      TextFormField(
-                        controller: _titleController,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(labelText: '地點名稱'),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return '請輸入地點名稱';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _timeController,
-                        readOnly: true,
-                        decoration: InputDecoration(
-                          labelText: '抵達時間（選填）',
-                          suffixIcon: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_timeController.text.isNotEmpty)
-                                IconButton(
-                                  tooltip: '清除時間',
-                                  onPressed: _isSaving
-                                      ? null
-                                      : () => setState(
-                                          () => _timeController.clear()),
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                              IconButton(
-                                tooltip: '選擇時間',
-                                onPressed: _isSaving ? null : _pickTime,
-                                icon: const Icon(Icons.access_time_rounded),
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: FilledButton.icon(
+                      onPressed: _isSaving ? null : _submit,
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
                               ),
-                            ],
-                          ),
-                        ),
-                        onTap: _isSaving ? null : _pickTime,
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _noteController,
-                        minLines: 3,
-                        maxLines: 5,
-                        decoration: const InputDecoration(labelText: '備註（選填）'),
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _badgeController,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(labelText: '標籤（選填）'),
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _mapUrlController,
-                        keyboardType: TextInputType.url,
-                        decoration:
-                            const InputDecoration(labelText: '地圖連結（選填）'),
-                        validator: _validateOptionalUrl,
-                      ),
-                      const SizedBox(height: 10),
-                      SwitchListTile.adaptive(
-                        value: _isHighlight,
-                        contentPadding: EdgeInsets.zero,
-                        activeThumbColor: AppColors.accentStrong,
-                        activeTrackColor: AppColors.accentSoft,
-                        title: const Text('標記為重點地點'),
-                        subtitle: const Text('重點地點會使用較醒目的卡片底色。'),
-                        onChanged: _isSaving
-                            ? null
-                            : (value) => setState(() => _isHighlight = value),
-                      ),
-                      const SizedBox(height: 14),
-                      TripColorPicker(
-                        label: '地點顏色',
-                        description: '可為這個地點設定獨立顏色；未設定時沿用旅程顏色。',
-                        selectedColor: _selectedColor,
-                        showDefaultOption: true,
-                        defaultLabel: '沿用旅程顏色',
-                        savedCustomColors: trip.customStopColors,
-                        customColorNames: {
-                          ...trip.customColorNames,
-                          ..._colorNameChanges
-                        },
-                        onColorNamed: (hex, name) => setState(() {
-                          if (trip.customColorNames[hex] == name) {
-                            _colorNameChanges.remove(hex);
-                          } else {
-                            _colorNameChanges[hex] = name;
-                          }
-                        }),
-                        onRemoveSavedCustomColor: (color) async {
-                          try {
-                            final removed =
-                                await _tripStore.removeCustomStopColor(
-                              widget.tripId,
-                              color,
-                            );
-                            if (!mounted) return;
-                            if (removed) {
-                              setState(() {});
-                              return;
-                            }
-                            showAppSnackBar(
-                              const SnackBar(content: Text('移除旅程色票失敗')),
-                            );
-                          } catch (error, stackTrace) {
-                            DiagnosticLog.instance
-                                .error('地點與照片處理', error, stackTrace);
-                            if (!mounted) return;
-                            showAppSnackBar(
-                              SnackBar(
-                                  content: Text(
-                                      SupabaseErrorFormatter.userMessage(
-                                          error))),
-                            );
-                          }
-                        },
-                        onColorChanged: (value) =>
-                            setState(() => _selectedColor = value),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _buildSectionCard(
-                    context,
-                    title: '地點照片',
-                    action: _totalPhotoCount < StopPhotoService.maxPhotos
-                        ? OutlinedButton.icon(
-                            onPressed: _isSaving ? null : _pickPhoto,
-                            icon:
-                                const Icon(Icons.add_photo_alternate_outlined),
-                            label: const Text('新增照片'),
-                          )
-                        : null,
-                    children: [
-                      Text(
-                        '最多 ${StopPhotoService.maxPhotos} 張，儲存時會先壓縮照片再上傳。',
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: AppColors.muted),
-                      ),
-                      if (_totalPhotoCount > 0) ...[
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          height: 90,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (final photo in _existingPhotos)
-                                _PhotoThumbnail(
-                                  key: ValueKey('existing-${photo.id}'),
-                                  image: StopPhotoImage(
-                                    photo: photo,
-                                    imageBuilder: (context, imageUrl) =>
-                                        Image.network(
-                                      imageUrl,
-                                      width: 90,
-                                      height: 90,
-                                      fit: BoxFit.cover,
-                                    ),
-                                    errorBuilder: (context, _) => Container(
-                                      color: Colors.grey.shade200,
-                                      child: const Icon(
-                                        Icons.broken_image,
-                                        color: Colors.grey,
-                                      ),
-                                    ),
-                                  ),
-                                  onDelete: _isSaving
-                                      ? null
-                                      : () => _removeExistingPhoto(photo),
-                                ),
-                              for (var i = 0; i < _pendingPhotos.length; i++)
-                                _PhotoThumbnail(
-                                  key: ValueKey('pending-$i'),
-                                  image: Image(
-                                    image: MemoryImage(_pendingPhotos[i].bytes),
-                                    width: 90,
-                                    height: 90,
-                                    fit: BoxFit.cover,
-                                  ),
-                                  onDelete: _isSaving
-                                      ? null
-                                      : () => _removePendingPhoto(i),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _buildSectionCard(
-                    context,
-                    title: '鄰近停車場',
-                    action: OutlinedButton.icon(
-                      onPressed: _isSaving ? null : _addParkingSpot,
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('新增停車場'),
+                            )
+                          : const Icon(Icons.save_outlined),
+                      label: Text(_isSaving ? '儲存中...' : '儲存地點'),
                     ),
-                    children: [
-                      if (_parkingSpots.isEmpty)
-                        Text(
-                          '尚未加入停車場資訊。',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                      for (var index = 0;
-                          index < _parkingSpots.length;
-                          index += 1) ...[
-                        _ParkingSpotFields(
-                          key: ValueKey(
-                              _parkingSpots[index].id ?? 'parking-$index'),
-                          draft: _parkingSpots[index],
-                          index: index,
-                          isSaving: _isSaving,
-                          onRemove: () => _removeParkingSpot(index),
-                        ),
-                        if (index != _parkingSpots.length - 1)
-                          const SizedBox(height: 12),
-                      ],
-                    ],
                   ),
-                  const SizedBox(height: 24),
-                  FilledButton.icon(
-                    onPressed: _isSaving ? null : _submit,
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2.2),
-                          )
-                        : const Icon(Icons.save_outlined),
-                    label: Text(_isSaving ? '儲存中...' : '儲存地點'),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -430,12 +217,268 @@ class _StopFormScreenState extends State<StopFormScreen> {
     );
   }
 
+  Widget _buildBasicFields(
+    BuildContext context,
+    TripSummary trip,
+    String selectedDayId,
+  ) {
+    return _buildSectionCard(
+      context,
+      title: '地點資訊',
+      children: [
+        TextFormField(
+          controller: _titleController,
+          enabled: !_isSaving,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(labelText: '地點名稱'),
+          validator: (value) {
+            if (value == null || value.trim().isEmpty) {
+              return '請輸入地點名稱';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          key: ValueKey('stop-day-$selectedDayId'),
+          initialValue: selectedDayId,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: '所屬日期'),
+          items: [
+            for (final item in trip.days)
+              DropdownMenuItem(
+                value: item.id,
+                child: Text(
+                  '${item.label} · ${item.dateLabel}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: _isSaving
+              ? null
+              : (value) => setState(() => _selectedDayId = value),
+        ),
+        const SizedBox(height: 14),
+        TextFormField(
+          controller: _mapUrlController,
+          enabled: !_isSaving,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(labelText: '地圖連結（選填）'),
+          validator: _validateOptionalUrl,
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildMoreOptions(BuildContext context, TripSummary trip) => [
+        _buildSectionCard(
+          context,
+          title: '詳細資訊',
+          children: [
+            TextFormField(
+              controller: _timeController,
+              readOnly: true,
+              decoration: InputDecoration(
+                labelText: '抵達時間（選填）',
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_timeController.text.isNotEmpty)
+                      IconButton(
+                        tooltip: '清除時間',
+                        onPressed: _isSaving
+                            ? null
+                            : () => setState(() => _timeController.clear()),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    IconButton(
+                      tooltip: '選擇時間',
+                      onPressed: _isSaving ? null : _pickTime,
+                      icon: const Icon(Icons.access_time_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              onTap: _isSaving ? null : _pickTime,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _noteController,
+              enabled: !_isSaving,
+              minLines: 3,
+              maxLines: 5,
+              decoration: const InputDecoration(labelText: '備註（選填）'),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _badgeController,
+              enabled: !_isSaving,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(labelText: '標籤（選填）'),
+            ),
+            const SizedBox(height: 14),
+            const SizedBox(height: 10),
+            SwitchListTile.adaptive(
+              value: _isHighlight,
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: AppColors.accentStrong,
+              activeTrackColor: AppColors.accentSoft,
+              title: const Text('標記為重點地點'),
+              subtitle: const Text('重點地點會使用較醒目的卡片底色。'),
+              onChanged: _isSaving
+                  ? null
+                  : (value) => setState(() => _isHighlight = value),
+            ),
+            const SizedBox(height: 14),
+            TripColorPicker(
+              label: '地點顏色',
+              description: '可為這個地點設定獨立顏色；未設定時沿用旅程顏色。',
+              selectedColor: _selectedColor,
+              showDefaultOption: true,
+              defaultLabel: '沿用旅程顏色',
+              savedCustomColors: trip.customStopColors,
+              customColorNames: {
+                ...trip.customColorNames,
+                ..._colorNameChanges
+              },
+              onColorNamed: (hex, name) => setState(() {
+                if (trip.customColorNames[hex] == name) {
+                  _colorNameChanges.remove(hex);
+                } else {
+                  _colorNameChanges[hex] = name;
+                }
+              }),
+              onRemoveSavedCustomColor: (color) async {
+                try {
+                  final removed = await _tripStore.removeCustomStopColor(
+                    widget.tripId,
+                    color,
+                  );
+                  if (!mounted) return;
+                  if (removed) {
+                    setState(() {});
+                    return;
+                  }
+                  showAppSnackBar(const SnackBar(content: Text('移除旅程色票失敗')));
+                } catch (error, stackTrace) {
+                  DiagnosticLog.instance.error('地點與照片處理', error, stackTrace);
+                  if (!mounted) return;
+                  showAppSnackBar(
+                    SnackBar(
+                      content: Text(SupabaseErrorFormatter.userMessage(error)),
+                    ),
+                  );
+                }
+              },
+              onColorChanged: (value) => setState(() => _selectedColor = value),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _buildSectionCard(
+          context,
+          title: '地點照片',
+          action: _totalPhotoCount < StopPhotoService.maxPhotos
+              ? OutlinedButton.icon(
+                  onPressed: _isSaving ? null : _pickPhoto,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: const Text('新增照片'),
+                )
+              : null,
+          children: [
+            Text(
+              '最多 ${StopPhotoService.maxPhotos} 張，儲存時會先壓縮照片再上傳。',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: AppColors.muted),
+            ),
+            if (_totalPhotoCount > 0) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 90,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final photo in _existingPhotos)
+                      _PhotoThumbnail(
+                        key: ValueKey('existing-${photo.id}'),
+                        image: StopPhotoImage(
+                          photo: photo,
+                          imageBuilder: (context, imageUrl) => Image.network(
+                            imageUrl,
+                            width: 90,
+                            height: 90,
+                            fit: BoxFit.cover,
+                          ),
+                          errorBuilder: (context, _) => Container(
+                            color: Colors.grey.shade200,
+                            child: const Icon(
+                              Icons.broken_image,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                        onDelete: _isSaving
+                            ? null
+                            : () => _removeExistingPhoto(photo),
+                      ),
+                    for (var i = 0; i < _pendingPhotos.length; i++)
+                      _PhotoThumbnail(
+                        key: ValueKey('pending-$i'),
+                        image: Image(
+                          image: MemoryImage(_pendingPhotos[i].bytes),
+                          width: 90,
+                          height: 90,
+                          fit: BoxFit.cover,
+                        ),
+                        onDelete:
+                            _isSaving ? null : () => _removePendingPhoto(i),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        _buildSectionCard(
+          context,
+          key: _parkingSectionKey,
+          title: '鄰近停車場',
+          action: OutlinedButton.icon(
+            onPressed: _isSaving ? null : _addParkingSpot,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('新增停車場'),
+          ),
+          children: [
+            if (_parkingSpots.isEmpty)
+              Text(
+                '尚未加入停車場資訊。',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+              ),
+            for (var index = 0; index < _parkingSpots.length; index += 1) ...[
+              _ParkingSpotFields(
+                key: ValueKey(_parkingSpots[index].id ?? 'parking-$index'),
+                draft: _parkingSpots[index],
+                index: index,
+                isSaving: _isSaving,
+                onRemove: () => _removeParkingSpot(index),
+              ),
+              if (index != _parkingSpots.length - 1) const SizedBox(height: 12),
+            ],
+          ],
+        ),
+      ];
+
   void _initializeFormIfNeeded() {
     if (_initialized) {
       return;
     }
 
     final stop = _currentStop;
+    if (_isEditMode && stop == null) return;
     if (stop != null) {
       _titleController.text = stop.title;
       _timeController.text = stop.timeLabel ?? '';
@@ -455,11 +498,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
   Widget _buildSectionCard(
     BuildContext context, {
+    Key? key,
     required String title,
     required List<Widget> children,
     Widget? action,
   }) {
     return Container(
+      key: key,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.88),
@@ -472,8 +517,10 @@ class _StopFormScreenState extends State<StopFormScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child:
-                    Text(title, style: Theme.of(context).textTheme.titleLarge),
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
               if (action != null) action,
             ],
@@ -523,9 +570,10 @@ class _StopFormScreenState extends State<StopFormScreen> {
       // our StopPhotoService handles compression.
       imageQuality: 100,
     );
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted || _isSaving) return;
 
     final bytes = await picked.readAsBytes();
+    if (!mounted || _isSaving) return;
     setState(() {
       _pendingPhotos.add(_PendingPhoto(bytes: bytes));
     });
@@ -544,15 +592,43 @@ class _StopFormScreenState extends State<StopFormScreen> {
     });
   }
 
+  String _resolveDayId(TripSummary trip) {
+    final selected = _selectedDayId;
+    if (selected != null && trip.days.any((day) => day.id == selected)) {
+      return selected;
+    }
+    return widget.dayId;
+  }
+
   Future<void> _submit() async {
     final trip = _trip;
-    if (trip == null) {
+    if (trip == null || trip.isReadOnly || _isSaving) return;
+    FocusScope.of(context).unfocus();
+    final basicFieldsValid = _titleController.text.trim().isNotEmpty &&
+        _validateOptionalUrl(_mapUrlController.text) == null;
+    if (!basicFieldsValid) {
+      _formKey.currentState?.validate();
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
       return;
     }
-    final formState = _formKey.currentState;
-    if (formState == null || !formState.validate()) {
+    // Drafts live outside the collapsed widgets. Validate them even if
+    // their fields are not mounted, then reveal errors in the form.
+    if (_parkingSpots.any((draft) => !draft.isValid)) {
+      setState(() => _showMoreOptions = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _formKey.currentState?.validate();
+        final parkingContext = _parkingSectionKey.currentContext;
+        if (parkingContext != null) {
+          Scrollable.ensureVisible(parkingContext, alignment: 0.1);
+        }
+      });
       return;
     }
+
+    final destinationDayId = _resolveDayId(trip);
     return DiagnosticLog.instance.trace('儲存地點與照片', () async {
       final originalStop = _currentStop;
 
@@ -579,7 +655,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
         );
 
         var successMessage = _isEditMode ? '已更新地點' : '已新增地點';
-        final destinationDay = trip.days.firstWhere((item) => item.id == (_selectedDayId ?? widget.dayId));
+        final destinationDay = trip.days.firstWhere(
+          (item) => item.id == destinationDayId,
+        );
         if (_isEditMode && destinationDay.id != widget.dayId) {
           successMessage = '已移動至${destinationDay.label}';
         }
@@ -590,12 +668,12 @@ class _StopFormScreenState extends State<StopFormScreen> {
             dayId: widget.dayId,
             stop: stop,
             colorNames: _colorNameChanges,
-            targetDayId: _selectedDayId ?? widget.dayId,
+            targetDayId: destinationDay.id,
           );
         } else {
           savedStop = await _tripStore.addStop(
             tripId: widget.tripId,
-            dayId: widget.dayId,
+            dayId: destinationDay.id,
             stop: stop,
             colorNames: _colorNameChanges,
           );
@@ -603,27 +681,27 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
         final savedStopId = savedStop.id;
         if (savedStopId != null) {
-          successMessage = await _syncStopPhotos(
+          final photoResult = await _syncStopPhotos(
             originalStop: originalStop,
             savedStop: savedStop,
             dayId: destinationDay.id,
           );
+          if (photoResult != '已更新地點' && photoResult != '已新增地點') {
+            successMessage = photoResult;
+          }
         }
 
         if (!mounted) {
           return;
         }
 
-        showAppSnackBar(
-          // Keep navigation alive after this editor is removed by context.go.
-          SnackBar(
-            content: Text(successMessage),
-            action: destinationDay.id != widget.dayId
-                ? SnackBarAction(label: '查看', onPressed: () => GoRouter.of(context).go('/trips/${widget.tripId}?dayId=${destinationDay.id}'))
-                : null,
-          ),
+        showAppSnackBar(SnackBar(content: Text(successMessage)));
+        context.go(
+          Uri(
+            path: '/trips/${widget.tripId}',
+            queryParameters: {'dayId': destinationDay.id},
+          ).toString(),
         );
-        context.go('/trips/${widget.tripId}');
       } catch (error, stackTrace) {
         DiagnosticLog.instance.markFailed();
         DiagnosticLog.instance.error('地點與照片處理', error, stackTrace);
@@ -684,8 +762,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
       debugPrint(
         'Stop photo sync failed | type=${error.runtimeType} | details=${SupabaseErrorFormatter.diagnosticDetails(error)}',
       );
-      final isSessionExpired =
-          SupabaseSessionGuard.isSessionExpiredError(error);
+      final isSessionExpired = SupabaseSessionGuard.isSessionExpiredError(
+        error,
+      );
       await _cleanupUploadedPhotos(
         uploadedPhotos,
         handleSessionExpiry: !isSessionExpired,
@@ -924,32 +1003,18 @@ class _ParkingSpotFields extends StatelessWidget {
           const SizedBox(height: 8),
           TextFormField(
             controller: draft.nameController,
+            enabled: !isSaving,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(labelText: '停車場名稱'),
-            validator: (value) {
-              if (value == null || value.trim().isEmpty) {
-                return '請輸入停車場名稱';
-              }
-              return null;
-            },
+            validator: _ParkingSpotDraft.validateName,
           ),
           const SizedBox(height: 12),
           TextFormField(
             controller: draft.mapUrlController,
+            enabled: !isSaving,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(labelText: '停車場地圖連結'),
-            validator: (value) {
-              final trimmed = value?.trim();
-              if (trimmed == null || trimmed.isEmpty) {
-                return '請輸入停車場地圖連結';
-              }
-
-              final uri = Uri.tryParse(trimmed);
-              if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
-                return '請輸入有效的網址';
-              }
-              return null;
-            },
+            validator: _ParkingSpotDraft.validateMapUrl,
           ),
         ],
       ),
@@ -984,6 +1049,22 @@ class _ParkingSpotDraft {
   final TextEditingController nameController;
   final TextEditingController mapUrlController;
 
+  bool get isValid =>
+      validateName(nameController.text) == null &&
+      validateMapUrl(mapUrlController.text) == null;
+
+  static String? validateName(String? value) =>
+      value == null || value.trim().isEmpty ? '請輸入停車場名稱' : null;
+
+  static String? validateMapUrl(String? value) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) return '請輸入停車場地圖連結';
+    final uri = Uri.tryParse(trimmed);
+    return uri == null || !uri.hasScheme || !uri.hasAuthority
+        ? '請輸入有效的網址'
+        : null;
+  }
+
   ParkingSpot toParkingSpot(int index) {
     return ParkingSpot(
       id: id,
@@ -1007,11 +1088,7 @@ class _PendingPhoto {
 
 /// A 90×90 rounded thumbnail with a delete overlay.
 class _PhotoThumbnail extends StatelessWidget {
-  const _PhotoThumbnail({
-    super.key,
-    required this.image,
-    this.onDelete,
-  });
+  const _PhotoThumbnail({super.key, required this.image, this.onDelete});
 
   final Widget image;
   final VoidCallback? onDelete;
