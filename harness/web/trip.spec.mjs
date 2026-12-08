@@ -50,6 +50,35 @@ async function visibleControlBounds(locator) {
   return bounds;
 }
 
+// Flutter moves the invite sheet as it opens and when its content changes.
+// Sample across polling intervals before sending a physical click.
+async function tapSettledInviteControl(page, name) {
+  const control = page.getByRole('button', { name, exact: true });
+  let previous;
+  let point;
+  await expect.poll(async () => {
+    const box = await control.boundingBox({ timeout: 500 }).catch(() => null);
+    if (!box) {
+      previous = null;
+      return false;
+    }
+    const { width, height } = page.viewportSize();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (box.width <= 0 || box.height <= 0 || x < 0 || y < 0 || x >= width || y >= height) {
+      previous = null;
+      return false;
+    }
+    const stationary = previous &&
+      Math.abs(previous.x - x) < 0.5 && Math.abs(previous.y - y) < 0.5;
+    previous = { x, y };
+    if (!stationary) return false;
+    point = { x, y };
+    return true;
+  }, { intervals: [125], message: `invite button "${name}" has settled in the viewport` }).toBe(true);
+  await page.mouse.click(point.x, point.y);
+}
+
 function semanticText(page, value) {
   const options = { exact: typeof value === 'string' };
   return page.getByText(value, options).or(page.getByLabel(value, options)).first();
@@ -209,12 +238,19 @@ test('owner downloads a versioned UTF-8 itinerary without private metadata', asy
 });
 
 async function createInvite(owner, permission) {
+  await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
-  await tap(owner, semanticText(owner, '分享連結'));
-  await tap(owner, semanticText(owner, permission === 'viewer' ? '唯讀' : '可編輯'));
-  const created = responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link');
-  await tap(owner, owner.getByRole('button', { name: '產生邀請連結' }));
-  const result = await (await successful(await created)).json();
+  await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeVisible();
+  await tapSettledInviteControl(owner, '分享連結');
+  // Both modes have a "可編輯" button. Never select email permissions by mistake.
+  await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeHidden();
+  await expect(owner.getByRole('button', { name: '產生邀請連結', exact: true })).toBeEnabled();
+  await tapSettledInviteControl(owner, permission === 'viewer' ? '唯讀' : '可編輯');
+  const [created] = await Promise.all([
+    responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link'),
+    tapSettledInviteControl(owner, '產生邀請連結'),
+  ]);
+  const result = await (await successful(created)).json();
   expect(result).toMatchObject({ status: 'success', permission });
   expect(result.token).toMatch(/^[0-9a-f]{64}$/);
   // Flutter renders SelectableText on canvas, not as ordinary DOM text.
