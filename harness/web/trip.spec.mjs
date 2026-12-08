@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const web = new URL(process.env.TRIP_E2E_WEB_URL);
@@ -167,6 +168,44 @@ test('mobile quick add saves with the selected day and optional details survive 
     expect(await (await successful(await updated)).json())
       .toMatchObject({ id: saved.id, title: title + ' edited', note, map_url: mapUrl, day_id: saved.day_id });
   });
+});
+
+test('owner downloads a versioned UTF-8 itinerary without private metadata', async ({ page }) => {
+  const title = '行程匯出測試';
+  const stopTitle = '海邊散步';
+  await signIn(page, 'owner');
+  const trip = await createTrip(page, title);
+  const stop = await addStop(page, stopTitle);
+  await expect(page.getByRole('button', { name: new RegExp(stopTitle) })).toBeInViewport();
+  await tap(page, page.getByRole('button', { name: '旅程操作' }));
+  await tap(page, semanticText(page, '匯出行程 JSON'));
+  const downloaded = page.waitForEvent('download');
+  await tap(page, page.getByRole('button', { name: '下載 JSON' }));
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe(`trip-${trip.id}.json`);
+  const json = JSON.parse(await readFile(await file.path(), 'utf8'));
+  expect(json).toEqual({
+    format: 'trip-app.itinerary',
+    version: 1,
+    trip_id: trip.id,
+    trip_title: title,
+    revision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+    days: expect.any(Array),
+  });
+  expect(json.days).toHaveLength(6);
+  expect(json.days[0]).toEqual({
+    day_id: stop.day_id,
+    date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    stops: [{
+      stop_id: stop.id,
+      title: stopTitle,
+      time: null,
+      note: null,
+      badge: null,
+      map_url: null,
+    }],
+  });
+  expect(json.days[1].stops).toEqual([]);
 });
 
 async function createInvite(owner, permission) {

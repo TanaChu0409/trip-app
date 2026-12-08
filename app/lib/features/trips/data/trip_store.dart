@@ -10,6 +10,7 @@ import 'package:trip_planner_app/features/notifications/services/notification_se
 import 'package:trip_planner_app/features/trip_detail/data/parking_spot_service.dart';
 import 'package:trip_planner_app/features/trip_detail/data/stop_service.dart';
 import 'package:trip_planner_app/features/trips/data/invite_member_result.dart';
+import 'package:trip_planner_app/features/trips/data/models/itinerary_export.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_member.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_realtime_service.dart';
@@ -20,6 +21,20 @@ class TripStore extends ChangeNotifier {
   TripStore._();
 
   static final TripStore instance = TripStore._();
+
+  Future<ItineraryExport?> exportItinerary(String tripId) async {
+    if (findById(tripId)?.canEdit != true) return null;
+    final sessionToken = _sessionToken;
+    final payload = await _withSessionGuard(
+      () => _tripService.fetchItineraryExport(tripId),
+    );
+    if (_sessionToken != sessionToken ||
+        findById(tripId)?.canEdit != true ||
+        payload == null) {
+      return null;
+    }
+    return ItineraryExport.fromJson(payload, tripId: tripId);
+  }
 
   Future<TripInviteLinkResult> getInviteLink(String tripId) =>
       _withSessionGuard(() => _tripService
