@@ -31,6 +31,24 @@ async function tap(page, locator) {
   await page.mouse.click(point.x, point.y);
 }
 
+// While Flutter slides between tabs, adjacent pages can both expose the same
+// button. Wait until exactly one is fully in view, not just first in DOM order.
+async function visibleControlBounds(locator) {
+  let bounds;
+  await expect.poll(async () => {
+    const hits = await locator.evaluateAll((nodes) => nodes.flatMap((node) => {
+      const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+      const inView = width > 0 && height > 0 &&
+        left >= -1 && right <= window.innerWidth + 1 &&
+        top >= -1 && bottom <= window.innerHeight + 1;
+      return inView ? [{ x: left, y: top, width, height }] : [];
+    }));
+    bounds = hits.length === 1 ? hits[0] : null;
+    return hits.length;
+  }, { message: 'exactly one matching Flutter control is in the viewport' }).toBe(1);
+  return bounds;
+}
+
 function semanticText(page, value) {
   const options = { exact: typeof value === 'string' };
   return page.getByText(value, options).or(page.getByLabel(value, options)).first();
@@ -101,8 +119,8 @@ test('mobile quick add saves with the selected day and optional details survive 
   await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
   // On this empty day, the inline action replaces the floating button.
   const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
-  await expect(add).toBeInViewport({ ratio: 0.9 });
-  await tap(page, add);
+  const addBounds = await visibleControlBounds(add);
+  await page.mouse.click(addBounds.x + addBounds.width / 2, addBounds.y + addBounds.height / 2);
   await expect(page.getByRole('button', { name: /第二天.*·/ })).toBeVisible();
   await expect(save).toBeInViewport();
   await expect(page.getByRole('textbox', { name: /備註/ })).toHaveCount(0);
@@ -114,11 +132,8 @@ test('mobile quick add saves with the selected day and optional details survive 
   expect(saved).toMatchObject({ title, map_url: mapUrl, time: null });
   await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
   const map = page.getByRole('tabpanel').getByRole('button', { name: '開啟地圖', exact: true });
-  await expect(map).toBeInViewport();
   const editStop = async () => {
-    await expect(map).toBeInViewport();
-    const box = await map.boundingBox();
-    if (!box) throw new Error('The map button has no bounds');
+    const box = await visibleControlBounds(map);
     // The map control has its own action; tap the body of its stop card.
     await page.mouse.click(box.x + box.width / 2, box.y - 24);
     await expect(semanticText(page, '編輯地點')).toBeVisible();
