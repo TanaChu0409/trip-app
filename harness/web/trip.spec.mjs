@@ -13,10 +13,22 @@ if (web.protocol !== 'http:' || web.hostname !== 'localhost' || !web.port ||
 // and bounds; browser mouse/keyboard input operates the actual painted app.
 async function tap(page, locator) {
   const target = locator.first();
-  await expect(target).toBeVisible();
-  const box = await target.boundingBox();
-  if (!box) throw new Error('Flutter semantic target has no bounds');
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // Flutter can replace a semantic node while a tab or route animates.
+  // Wait for a rendered, in-viewport box rather than clicking a stale node.
+  let point;
+  await expect.poll(async () => {
+    const box = await target.boundingBox({ timeout: 500 }).catch(() => null);
+    if (!box) return false;
+    const { width, height } = page.viewportSize();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (box.width <= 0 || box.height <= 0 || x < 0 || y < 0 || x >= width || y >= height) {
+      return false;
+    }
+    point = { x, y };
+    return true;
+  }, { message: 'Flutter semantic target has a tappable viewport position' }).toBe(true);
+  await page.mouse.click(point.x, point.y);
 }
 
 function semanticText(page, value) {
@@ -59,8 +71,11 @@ async function signIn(page, role, url = web) {
 async function createTrip(page, title) {
   await tap(page, page.getByRole('button', { name: '新增旅程', exact: true }));
   await enterText(page, page.getByRole('textbox', { name: /旅程名稱/ }), title);
+  const created = responseFor(page, 'POST', '/rest/v1/trips');
   await tap(page, page.getByRole('button', { name: '建立旅程' }));
+  const trip = await (await successful(await created)).json();
   await expect(page.getByRole('tab', { name: /第一天/ })).toBeVisible();
+  return trip;
 }
 
 async function addStop(page, title) {
@@ -78,11 +93,16 @@ test('mobile quick add saves with the selected day and optional details survive 
   const note = 'Arrive at the side entrance';
   const save = page.getByRole('button', { name: '儲存地點' });
   await signIn(page, 'owner');
-  await createTrip(page, 'Harness Mobile Quick Add Trip');
+  await createTrip(page, 'Harness Mobile Trip');
 
-  await page.setViewportSize({ width: 390, height: 760 });
-  await tap(page, page.getByRole('tab', { name: /第二天/ }));
-  await tap(page, page.getByRole('button', { name: '新增地點', exact: true }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const dayTwo = page.getByRole('tab', { name: /第二天/ });
+  await tap(page, dayTwo);
+  await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
+  // On this empty day, the inline action replaces the floating button.
+  const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
+  await expect(add).toBeInViewport({ ratio: 0.9 });
+  await tap(page, add);
   await expect(page.getByRole('button', { name: /第二天.*·/ })).toBeVisible();
   await expect(save).toBeInViewport();
   await expect(page.getByRole('textbox', { name: /備註/ })).toHaveCount(0);
@@ -92,7 +112,8 @@ test('mobile quick add saves with the selected day and optional details survive 
   await tap(page, save);
   const saved = await (await successful(await created)).json();
   expect(saved).toMatchObject({ title, map_url: mapUrl, time: null });
-  const map = page.getByRole('button', { name: '開啟地圖', exact: true });
+  await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
+  const map = page.getByRole('tabpanel').getByRole('button', { name: '開啟地圖', exact: true });
   await expect(map).toBeInViewport();
   const editStop = async () => {
     await expect(map).toBeInViewport();
@@ -194,11 +215,12 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
 
   await test.step('sign in through the disposable Supabase Auth', () => signIn(page, 'owner'));
 
-  await test.step('create a trip and add a stop on its first day', async () => {
-    await createTrip(page, tripTitle);
+  const tripId = await test.step('create a trip and add a stop on its first day', async () => {
+    const trip = await createTrip(page, tripTitle);
     await addStop(page, stopTitle);
     await tap(page, dayOne);
     await expect(stop).toBeVisible();
+    return trip.id;
   });
 
   await test.step('move the stop to the second day through the edit form', async () => {
@@ -214,6 +236,7 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
   });
 
   await test.step('reload and confirm the server response and both days in the UI', async () => {
+    expect(tripId).toMatch(/^[0-9a-f-]{36}$/);
     const days = responseFor(page, 'GET', '/rest/v1/days');
     const stops = responseFor(page, 'GET', '/rest/v1/stops');
     await page.reload();
@@ -221,7 +244,8 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
       days.then(successful).then((response) => response.json()),
       stops.then(successful).then((response) => response.json()),
     ]);
-    const targetDay = dayRows.find((day) => day.label === '第二天');
+    // The owner can see other fixtures' trips; they also have a day two.
+    const targetDay = dayRows.find((day) => day.trip_id === tripId && day.label === '第二天');
     expect(targetDay).toBeDefined();
     expect(stopRows.filter((row) => row.title === stopTitle)).toEqual([
       expect.objectContaining({ day_id: targetDay.id }),
