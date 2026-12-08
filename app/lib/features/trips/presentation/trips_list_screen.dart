@@ -9,6 +9,7 @@ import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_store.dart';
 import 'package:trip_planner_app/features/trips/presentation/widgets/trip_color_picker.dart';
 import 'package:trip_planner_app/features/trips/presentation/widgets/trip_card.dart';
+import 'package:trip_planner_app/features/trips/presentation/widgets/today_trip_panel.dart';
 
 class TripsListScreen extends ConsumerStatefulWidget {
   const TripsListScreen({super.key});
@@ -94,6 +95,18 @@ class _TripsListScreenState extends ConsumerState<TripsListScreen> {
                   const Align(
                       alignment: Alignment.centerRight,
                       child: DiagnosticButton()),
+                  if (!isLoading && !hasLoadError) ...[
+                    TodayTripPanel(
+                      trips: trips,
+                      onOpenDay: (tripId, dayId) => context.go(
+                        Uri(
+                          pathSegments: ['', 'trips', tripId],
+                          queryParameters: {'dayId': dayId},
+                        ).toString(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   _HeroPanel(ownedTrips: ownedTrips),
                   const SizedBox(height: 24),
                   OutlinedButton.icon(
