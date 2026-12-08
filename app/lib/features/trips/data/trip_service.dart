@@ -10,6 +10,23 @@ class TripService {
 
   static final TripService instance = TripService._();
 
+  Future<Map<String, dynamic>?> fetchItineraryExport(String tripId) async {
+    final userId = _requireUserId();
+    final response = await _client.rpc(
+      'export_itinerary_v1',
+      params: {'p_trip_id': tripId},
+      get: true,
+    );
+    if (_client.auth.currentUser?.id != userId) {
+      throw StateError('Session changed');
+    }
+    if (response == null) return null;
+    if (response is! Map<String, dynamic>) {
+      throw const FormatException('Invalid itinerary response');
+    }
+    return response;
+  }
+
   Future<TripInviteLinkResult> inviteLinkRpc(
       String function, Map<String, dynamic> params) async {
     final response = await _client.rpc(function, params: params);

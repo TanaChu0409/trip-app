@@ -1,3 +1,5 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/initial_day_tab_index.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/invite_link_panel.dart';
@@ -46,6 +48,7 @@ class _TripDetailScreenState extends State<TripDetailScreen>
   late TripStore _tripStore;
   bool _hasSelectedInitialDay = false;
   bool _hideFloatingActionButton = false;
+  bool _isExporting = false;
 
   // Cached trip reference – rebuilt only when this specific trip changes.
   TripSummary? _currentTrip;
@@ -349,6 +352,9 @@ class _TripDetailScreenState extends State<TripDetailScreen>
       case _TripDetailAction.leaveTrip:
         await _leaveTrip(context, trip);
         return;
+      case _TripDetailAction.exportItinerary:
+        await _exportItinerary(context, trip);
+        return;
       case _TripDetailAction.editTrip:
         await _editTrip(context, trip);
         return;
@@ -363,6 +369,60 @@ class _TripDetailScreenState extends State<TripDetailScreen>
       case _TripDetailAction.restoreTrip:
         await _confirmSetArchived(context, trip, false);
         return;
+    }
+  }
+
+  Future<void> _exportItinerary(BuildContext context, TripSummary trip) async {
+    if (_isExporting || !trip.canEdit) return;
+    _isExporting = true;
+    try {
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('匯出行程 JSON'),
+          content: const Text(
+            '檔案包含旅程名稱、日期、景點、備註和地圖連結。'
+            '分享給 AI 或其他人之前，請先確認內容沒有私人資訊。'
+            'Trip App 不會自動上傳檔案。'
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('下載 JSON'),
+            ),
+          ],
+        ),
+      );
+      if (agreed != true || !context.mounted || widget.tripId != trip.id) return;
+
+      final exported = await _tripStore.exportItinerary(trip.id);
+      if (!context.mounted || widget.tripId != trip.id) return;
+      if (exported == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('無法匯出：旅程已封存或你沒有編輯權限。')),
+        );
+        return;
+      }
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: '儲存行程 JSON',
+        fileName: exported.fileName,
+        bytes: exported.bytes,
+      );
+      if (!context.mounted || (!kIsWeb && path == null)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(kIsWeb ? '已開始下載 JSON' : '已儲存行程 JSON')),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('無法匯出行程。請確認網路連線及編輯權限後再試。')),
+      );
+    } finally {
+      _isExporting = false;
     }
   }
 
@@ -544,6 +604,7 @@ enum _TripDetailAction {
   leaveTrip,
   editTrip,
   manageMembers,
+  exportItinerary,
 }
 
 class _TripHeader extends StatelessWidget {
@@ -626,6 +687,10 @@ class _TripHeader extends StatelessWidget {
             child: Text('編輯旅程'),
           ),
           PopupMenuItem(
+            value: _TripDetailAction.exportItinerary,
+            child: Text('匯出行程 JSON'),
+          ),
+          PopupMenuItem(
             value: _TripDetailAction.archiveTrip,
             child: Text('封存旅程'),
           ),
@@ -647,6 +712,10 @@ class _TripHeader extends StatelessWidget {
           PopupMenuItem(
             value: _TripDetailAction.editTrip,
             child: Text('編輯旅程'),
+          ),
+          PopupMenuItem(
+            value: _TripDetailAction.exportItinerary,
+            child: Text('匯出行程 JSON'),
           ),
           PopupMenuItem(
             value: _TripDetailAction.leaveTrip,

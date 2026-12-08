@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const web = new URL(process.env.TRIP_E2E_WEB_URL);
@@ -47,6 +48,35 @@ async function visibleControlBounds(locator) {
     return hits.length;
   }, { message: 'exactly one matching Flutter control is in the viewport' }).toBe(1);
   return bounds;
+}
+
+// Flutter moves the invite sheet as it opens and when its content changes.
+// Sample across polling intervals before sending a physical click.
+async function tapSettledInviteControl(page, name) {
+  const control = page.getByRole('button', { name, exact: true });
+  let previous;
+  let point;
+  await expect.poll(async () => {
+    const box = await control.boundingBox({ timeout: 500 }).catch(() => null);
+    if (!box) {
+      previous = null;
+      return false;
+    }
+    const { width, height } = page.viewportSize();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (box.width <= 0 || box.height <= 0 || x < 0 || y < 0 || x >= width || y >= height) {
+      previous = null;
+      return false;
+    }
+    const stationary = previous &&
+      Math.abs(previous.x - x) < 0.5 && Math.abs(previous.y - y) < 0.5;
+    previous = { x, y };
+    if (!stationary) return false;
+    point = { x, y };
+    return true;
+  }, { intervals: [125], message: `invite button "${name}" has settled in the viewport` }).toBe(true);
+  await page.mouse.click(point.x, point.y);
 }
 
 function semanticText(page, value) {
@@ -169,13 +199,58 @@ test('mobile quick add saves with the selected day and optional details survive 
   });
 });
 
+test('owner downloads a versioned UTF-8 itinerary without private metadata', async ({ page }) => {
+  const title = '行程匯出測試';
+  const stopTitle = '海邊散步';
+  await signIn(page, 'owner');
+  const trip = await createTrip(page, title);
+  const stop = await addStop(page, stopTitle);
+  await expect(page.getByRole('button', { name: new RegExp(stopTitle) })).toBeInViewport();
+  await tap(page, page.getByRole('button', { name: '旅程操作' }));
+  await tap(page, semanticText(page, '匯出行程 JSON'));
+  const downloaded = page.waitForEvent('download');
+  await tap(page, page.getByRole('button', { name: '下載 JSON' }));
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe(`trip-${trip.id}.json`);
+  const json = JSON.parse(await readFile(await file.path(), 'utf8'));
+  expect(json).toEqual({
+    format: 'trip-app.itinerary',
+    version: 1,
+    trip_id: trip.id,
+    trip_title: title,
+    revision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+    days: expect.any(Array),
+  });
+  expect(json.days).toHaveLength(6);
+  expect(json.days[0]).toEqual({
+    day_id: stop.day_id,
+    date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    stops: [{
+      stop_id: stop.id,
+      title: stopTitle,
+      time: null,
+      note: null,
+      badge: null,
+      map_url: null,
+    }],
+  });
+  expect(json.days[1].stops).toEqual([]);
+});
+
 async function createInvite(owner, permission) {
+  await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
-  await tap(owner, semanticText(owner, '分享連結'));
-  await tap(owner, semanticText(owner, permission === 'viewer' ? '唯讀' : '可編輯'));
-  const created = responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link');
-  await tap(owner, owner.getByRole('button', { name: '產生邀請連結' }));
-  const result = await (await successful(await created)).json();
+  await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeVisible();
+  await tapSettledInviteControl(owner, '分享連結');
+  // Both modes have a "可編輯" button. Never select email permissions by mistake.
+  await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeHidden();
+  await expect(owner.getByRole('button', { name: '產生邀請連結', exact: true })).toBeEnabled();
+  await tapSettledInviteControl(owner, permission === 'viewer' ? '唯讀' : '可編輯');
+  const [created] = await Promise.all([
+    responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link'),
+    tapSettledInviteControl(owner, '產生邀請連結'),
+  ]);
+  const result = await (await successful(created)).json();
   expect(result).toMatchObject({ status: 'success', permission });
   expect(result.token).toMatch(/^[0-9a-f]{64}$/);
   // Flutter renders SelectableText on canvas, not as ordinary DOM text.

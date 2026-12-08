@@ -32,6 +32,7 @@ dependencies:
   shared_preferences: ^2.5.5
   app_links: ^7.0.0
   timezone: ^0.9.4
+  file_picker: 10.3.10
 
 dev_dependencies:
   flutter_test:
