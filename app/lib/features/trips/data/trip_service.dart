@@ -27,6 +27,29 @@ class TripService {
     return response;
   }
 
+  Future<Map<String, dynamic>> importItinerary(
+    String tripId,
+    Map<String, dynamic> document, {
+    required bool apply,
+  }) async {
+    final userId = _requireUserId();
+    final response = await _client.rpc(
+      'import_itinerary_v1',
+      params: {
+        'p_trip_id': tripId,
+        'p_document': document,
+        'p_apply': apply,
+      },
+    );
+    if (_client.auth.currentUser?.id != userId) {
+      throw StateError('Session changed');
+    }
+    if (response is! Map<String, dynamic>) {
+      throw const FormatException('無法讀取匯入結果。');
+    }
+    return response;
+  }
+
   Future<TripInviteLinkResult> inviteLinkRpc(
       String function, Map<String, dynamic> params) async {
     final response = await _client.rpc(function, params: params);

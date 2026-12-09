@@ -11,6 +11,7 @@ import 'package:trip_planner_app/features/trip_detail/data/parking_spot_service.
 import 'package:trip_planner_app/features/trip_detail/data/stop_service.dart';
 import 'package:trip_planner_app/features/trips/data/invite_member_result.dart';
 import 'package:trip_planner_app/features/trips/data/models/itinerary_export.dart';
+import 'package:trip_planner_app/features/trips/data/models/itinerary_import.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_member.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_realtime_service.dart';
@@ -34,6 +35,36 @@ class TripStore extends ChangeNotifier {
       return null;
     }
     return ItineraryExport.fromJson(payload, tripId: tripId);
+  }
+
+  Future<List<ItineraryImportChange>> importItinerary(
+    String tripId,
+    Map<String, dynamic> document, {
+    required bool apply,
+  }) async {
+    if (findById(tripId)?.canEdit != true) {
+      throw const FormatException('沒有編輯權限，或旅程已封存。');
+    }
+    final token = _sessionToken;
+    final response = await (apply ? _withSessionGuardNoRetry : _withSessionGuard)(
+      () => _tripService.importItinerary(tripId, document, apply: apply),
+    );
+    if (token != _sessionToken) throw StateError('Session changed');
+    final rows = response['changes'];
+    if (rows is! List) throw const FormatException('無法讀取匯入結果。');
+    final changes = [
+      for (final item in rows)
+        ItineraryImportChange(
+          item['before'] as Map<String, dynamic>?,
+          item['after'] as Map<String, dynamic>,
+        ),
+    ];
+    if (apply) {
+      if (_isLoading && _loadFuture != null) await _loadFuture;
+      if (token != _sessionToken) throw StateError('Session changed');
+      await reloadTrips();
+    }
+    return changes;
   }
 
   Future<TripInviteLinkResult> getInviteLink(String tripId) =>
