@@ -491,7 +491,8 @@ test('offline download repairs missing assets and preserves drafts and account i
   await expect(semanticText(reopened, /未排時間/)).toBeVisible();
   await expect(semanticText(reopened, /需準時 · 14:20（旅程當地時間）/)).toBeVisible();
   await expect(semanticText(reopened, /集合：車站北門/)).toBeVisible();
-  await expect(semanticText(reopened, /中央大路 100 號/)).toBeVisible();
+  await expect(semanticText(reopened, /集合地址：中央大路 100 號/)).toBeVisible();
+  await expect(reopened.getByRole('button', { name: '複製集合地址' })).toBeVisible();
   await expect(semanticText(reopened, /private-booking/)).toHaveCount(0);
   expect(await reopened.evaluate(() => Object.keys(localStorage)
     .filter((key) => key.includes('offline_trip_v1:'))

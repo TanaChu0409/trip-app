@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trip_planner_app/features/offline/offline_copy.dart';
@@ -101,7 +102,22 @@ void main() {
     expect(find.text('先去買車票'), findsOneWidget);
     expect(find.text('需準時 · 09:45（旅程當地時間）'), findsOneWidget);
     expect(find.text('集合：車站北門'), findsOneWidget);
-    expect(find.widgetWithText(SelectableText, '中央大路 100 號'), findsOneWidget);
+    expect(find.text('集合地址：中央大路 100 號'), findsOneWidget);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Object? clipboardText;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'];
+      }
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.text('複製集合地址'));
+    await tester.pumpAndSettle();
+    expect(clipboardText, '中央大路 100 號');
+    expect(find.text('已複製集合地址'), findsOneWidget);
     expect(find.textContaining('private-booking'), findsNothing);
     expect(find.text('地圖／地址：https://example.test/maps'), findsOneWidget);
     expect(find.text(offlineSyncLabel(copy.syncedAt)), findsOneWidget);
