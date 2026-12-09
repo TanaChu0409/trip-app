@@ -10,6 +10,7 @@ import 'package:trip_planner_app/core/theme/app_theme.dart';
 import 'package:trip_planner_app/core/ui/app_scaffold_messenger.dart';
 import 'package:trip_planner_app/features/auth/data/session_expiry_handler.dart';
 import 'package:trip_planner_app/features/trip_detail/data/stop_photo_service.dart';
+import 'package:trip_planner_app/features/trip_detail/data/stop_service.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/stop_photo_image.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_store.dart';
@@ -34,6 +35,11 @@ class StopFormScreen extends StatefulWidget {
 class _StopFormScreenState extends State<StopFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _parkingSectionKey = GlobalKey();
+  final _reservationSectionKey = GlobalKey();
+  final _reservationTime = TextEditingController();
+  final _reservationMeeting = TextEditingController();
+  final _reservationUrl = TextEditingController();
+  bool _hasReservation = false;
   final _scrollController = ScrollController();
   bool _showMoreOptions = false;
   final _titleController = TextEditingController();
@@ -80,6 +86,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
     _noteController.dispose();
     _badgeController.dispose();
     _mapUrlController.dispose();
+    _reservationTime.dispose();
+    _reservationMeeting.dispose();
+    _reservationUrl.dispose();
     for (final parkingSpot in _parkingSpots) {
       parkingSpot.dispose();
     }
@@ -377,6 +386,56 @@ class _StopFormScreenState extends State<StopFormScreen> {
         const SizedBox(height: 16),
         _buildSectionCard(
           context,
+          key: _reservationSectionKey,
+          title: '預約與集合',
+          children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('有預約／需準時'),
+              value: _hasReservation,
+              onChanged: _isSaving
+                  ? null
+                  : (enabled) => setState(() {
+                        _hasReservation = enabled;
+                        if (enabled && _reservationTime.text.isEmpty) {
+                          _reservationTime.text = _timeController.text;
+                        }
+                      }),
+            ),
+            if (_hasReservation) ...[
+              TextFormField(
+                controller: _reservationTime,
+                enabled: !_isSaving,
+                readOnly: true,
+                onTap: _isSaving ? null : () => _pickTime(_reservationTime),
+                decoration: const InputDecoration(
+                  labelText: '預約時間（旅程當地時間）',
+                  suffixIcon: Icon(Icons.access_time_rounded),
+                ),
+                validator: (_) => _validateReservationTime(),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _reservationMeeting,
+                enabled: !_isSaving,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(labelText: '集合資訊（選填）'),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _reservationUrl,
+                enabled: !_isSaving,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: '訂位連結（選填）'),
+                validator: (_) => _validateReservationUrl(),
+              ),
+              const Text('旅程成員可查看這些資訊，請勿填入含個資或可登入帳戶的連結。'),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        _buildSectionCard(
+          context,
           title: '地點照片',
           action: _totalPhotoCount < StopPhotoService.maxPhotos
               ? OutlinedButton.icon(
@@ -487,6 +546,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
       _mapUrlController.text = stop.mapUrl ?? '';
       _selectedColor = stop.color;
       _isHighlight = stop.isHighlight;
+      final reservation = stop.reservation;
+      if (reservation != null) {
+        _hasReservation = true;
+        _reservationTime.text = reservation.localTime;
+        _reservationMeeting.text = reservation.meeting ?? '';
+        _reservationUrl.text = reservation.url ?? '';
+      }
       for (final parkingSpot in stop.parkingSpots) {
         _parkingSpots.add(_ParkingSpotDraft.fromParkingSpot(parkingSpot));
       }
@@ -532,8 +598,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
     );
   }
 
-  Future<void> _pickTime() async {
-    final initialTime = _parseTime(_timeController.text) ?? TimeOfDay.now();
+  Future<void> _pickTime([TextEditingController? field]) async {
+    final controller = field ?? _timeController;
+    final initialTime = _parseTime(controller.text) ?? TimeOfDay.now();
     final selected = await showTimePicker(
       context: context,
       initialTime: initialTime,
@@ -544,7 +611,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
     }
 
     setState(() {
-      _timeController.text = _formatTime(selected);
+      controller.text = _formatTime(selected);
     });
   }
 
@@ -600,6 +667,16 @@ class _StopFormScreenState extends State<StopFormScreen> {
     return widget.dayId;
   }
 
+  String? _validateReservationTime() =>
+      StopReservation.isLocalTime(_reservationTime.text) ? null : '請選擇預約時間';
+
+  String? _validateReservationUrl() {
+    final url = _cleanOptional(_reservationUrl.text);
+    return url == null || StopReservation.webUri(url) != null
+        ? null
+        : '請輸入 http 或 https 網址';
+  }
+
   Future<void> _submit() async {
     final trip = _trip;
     if (trip == null || trip.isReadOnly || _isSaving) return;
@@ -615,14 +692,19 @@ class _StopFormScreenState extends State<StopFormScreen> {
     }
     // Drafts live outside the collapsed widgets. Validate them even if
     // their fields are not mounted, then reveal errors in the form.
-    if (_parkingSpots.any((draft) => !draft.isValid)) {
+    final reservationInvalid = _hasReservation &&
+        (_validateReservationTime() != null ||
+            _validateReservationUrl() != null);
+    if (reservationInvalid || _parkingSpots.any((draft) => !draft.isValid)) {
       setState(() => _showMoreOptions = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _formKey.currentState?.validate();
-        final parkingContext = _parkingSectionKey.currentContext;
-        if (parkingContext != null) {
-          Scrollable.ensureVisible(parkingContext, alignment: 0.1);
+        final section =
+            reservationInvalid ? _reservationSectionKey : _parkingSectionKey;
+        final sectionContext = section.currentContext;
+        if (sectionContext != null) {
+          Scrollable.ensureVisible(sectionContext, alignment: 0.1);
         }
       });
       return;
@@ -646,6 +728,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
           mapUrl: _cleanOptional(_mapUrlController.text),
           color: _selectedColor,
           isHighlight: _isHighlight,
+          reservation: _hasReservation
+              ? StopReservation(
+                  localTime: _reservationTime.text,
+                  meeting: _cleanOptional(_reservationMeeting.text),
+                  url: _cleanOptional(_reservationUrl.text),
+                )
+              : null,
           parkingSpots: [
             for (var index = 0; index < _parkingSpots.length; index += 1)
               _parkingSpots[index].toParkingSpot(index),
@@ -713,7 +802,11 @@ class _StopFormScreenState extends State<StopFormScreen> {
         }
 
         showAppSnackBar(
-          SnackBar(content: Text(SupabaseErrorFormatter.userMessage(error))),
+          SnackBar(
+            content: Text(error is StopReservationUnavailable
+                ? '預約功能尚未可用，請稍後再試。'
+                : SupabaseErrorFormatter.userMessage(error)),
+          ),
         );
       } finally {
         if (mounted) {

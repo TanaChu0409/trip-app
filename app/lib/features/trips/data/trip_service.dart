@@ -461,12 +461,23 @@ class TripService {
       return const [];
     }
 
-    final rows = await _client
+    const legacyColumns =
+        'id, day_id, time, title, note, badge, map_url, color, is_highlight, sort_order';
+    Future<List<Map<String, dynamic>>> query(String columns) async => _client
         .from('stops')
-        .select(
-            'id, day_id, time, title, note, badge, map_url, color, is_highlight, sort_order')
+        .select(columns)
         .inFilter('day_id', dayIds)
         .order('sort_order');
+
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await query('$legacyColumns, reservation');
+    } on PostgrestException catch (error) {
+      // The Pages and database workflows run independently. Keep existing
+      // trips readable while the additive reservation migration rolls out.
+      if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+      rows = await query(legacyColumns);
+    }
     final result = rows
         .map((row) => Map<String, dynamic>.from(row))
         .toList(growable: true);

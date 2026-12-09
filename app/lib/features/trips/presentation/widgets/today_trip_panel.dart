@@ -141,6 +141,11 @@ class _TodayTripPanelState extends State<TodayTripPanel>
           );
     final day = selected?.day;
     final next = selected?.nextStop;
+    final reservations = (day?.stops ?? const <StopItem>[])
+        .where((stop) => stop.reservation != null)
+        .toList()
+      ..sort((a, b) =>
+          a.reservation!.localTime.compareTo(b.reservation!.localTime));
     final map = nextStopMapUri(next);
     return Card(
       margin: EdgeInsets.zero,
@@ -209,6 +214,18 @@ class _TodayTripPanelState extends State<TodayTripPanel>
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
+              ],
+              if (reservations.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('今日需準時', style: theme.textTheme.labelLarge),
+                for (final stop in reservations.take(3))
+                  Text(
+                    '${stop.reservation!.localTime} · ${stop.title}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                if (reservations.length > 3)
+                  Text('另有 ${reservations.length - 3} 筆，請查看今日行程。'),
               ],
               if (map != null || day != null)
                 Wrap(
@@ -283,8 +300,8 @@ class _TimeZoneDialogState extends State<_TimeZoneDialog> {
             ].where((zone) => zone != widget.zoneForTrip(_trip)),
           ]
         : TripLocalTime.zoneNames
-              .where((zone) => zone.toLowerCase().contains(query))
-              .toList(growable: false);
+            .where((zone) => zone.toLowerCase().contains(query))
+            .toList(growable: false);
     return AlertDialog(
       title: const Text('設定旅程時區'),
       content: SizedBox(
