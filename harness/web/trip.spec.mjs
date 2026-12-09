@@ -1318,3 +1318,42 @@ test('a failed photo replacement restores the existing stop and keeps its origin
     expect((await restoredImage.body()).equals(originalImage)).toBe(true);
   });
 });
+
+
+test('save a candidate without a date, schedule it, then reload the itinerary', async ({ page }) => {
+  await signIn(page, 'owner');
+  await createTrip(page, 'Harness Candidate Trip');
+  const title = 'Harness Candidate Cafe';
+  const mapUrl = 'https://maps.example.com/candidate-cafe';
+  const openCandidates = async () => {
+    await tap(page, page.getByRole('button', { name: '旅程操作' }));
+    await tap(page, semanticText(page, '候選地點'));
+    await expect(page.getByRole('button', { name: '新增候選地點', exact: true })).toBeEnabled();
+  };
+  await openCandidates();
+  await tap(page, page.getByRole('button', { name: '新增候選地點', exact: true }));
+  await enterText(page, page.getByRole('textbox', { name: /候選名稱/ }), title);
+  await enterText(page, page.getByRole('textbox', { name: /地圖連結/ }), mapUrl);
+  const inserted = responseFor(page, 'POST', '/rest/v1/trip_stop_candidates');
+  await tap(page, page.getByRole('button', { name: '儲存候選地點', exact: true }));
+  expect(await (await successful(await inserted)).json()).toMatchObject({ title, map_url: mapUrl });
+  await expect(semanticText(page, new RegExp(title))).toBeVisible();
+  await tap(page, page.getByRole('button', { name: '排入日期', exact: true }));
+  const converted = responseFor(page, 'POST', '/rest/v1/rpc/schedule_trip_stop_candidate');
+  await tap(page, semanticText(page, /第二天.*·/));
+  expect(await (await successful(await converted)).json()).toMatch(/^[0-9a-f-]{36}$/);
+  const secondDay = page.getByRole('tab', { name: /第二天/ });
+  await expect(secondDay).toHaveAttribute('aria-selected', 'true');
+  await expect(semanticText(page, new RegExp(title))).toBeVisible();
+  const stops = responseFor(page, 'GET', '/rest/v1/stops');
+  await page.reload();
+  const rows = await (await successful(await stops)).json();
+  expect(rows.filter((row) => row.title === title)).toEqual([
+    expect.objectContaining({ map_url: mapUrl, time: null }),
+  ]);
+  await expect(secondDay).toBeVisible();
+  if (await secondDay.getAttribute('aria-selected') !== 'true') await tap(page, secondDay);
+  await expect(semanticText(page, new RegExp(title))).toBeVisible();
+  await openCandidates();
+  await expect(semanticText(page, /還沒有候選地點/)).toBeVisible();
+});
