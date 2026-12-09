@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 
 /// Read-only projection. Never persist image URLs, member data, permissions,
-/// invitation details or any credentials as part of an offline copy.
+/// invitation details, booking URLs or any credentials in an offline copy.
 class OfflineCopy {
   const OfflineCopy({
     required this.id,
@@ -30,6 +30,9 @@ class OfflineCopy {
                   time: stop.timeLabel,
                   note: stop.note,
                   map: stop.mapUrl,
+                  reservationTime: stop.reservation?.localTime,
+                  meeting: stop.reservation?.meeting,
+                  address: stop.reservation?.address,
                 ),
             ],
           ),
@@ -84,21 +87,45 @@ class OfflineDay {
 }
 
 class OfflineStop {
-  const OfflineStop({required this.title, this.time, this.note, this.map});
+  const OfflineStop({
+    required this.title,
+    this.time,
+    this.note,
+    this.map,
+    this.reservationTime,
+    this.meeting,
+    this.address,
+  });
   factory OfflineStop.fromJson(Map<String, dynamic> json) => OfflineStop(
         title: json['title'] as String,
         time: json['time'] as String?,
         note: json['note'] as String?,
         map: json['map'] as String?,
+        reservationTime: _readText(json['reservationTime']),
+        meeting: _readText(json['meeting']),
+        address: _readText(json['address']),
       );
 
   final String title;
   final String? time;
   final String? note;
   final String? map;
+  final String? reservationTime;
+  final String? meeting;
+  final String? address;
 
-  Map<String, dynamic> toJson() =>
-      {'title': title, 'time': time, 'note': note, 'map': map};
+  static String? _readText(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'time': time,
+        'note': note,
+        'map': map,
+        if (reservationTime != null) 'reservationTime': reservationTime,
+        if (meeting != null) 'meeting': meeting,
+        if (address != null) 'address': address,
+      };
 }
 
 class OfflineCopies {

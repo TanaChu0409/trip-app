@@ -38,6 +38,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
   final _reservationSectionKey = GlobalKey();
   final _reservationTime = TextEditingController();
   final _reservationMeeting = TextEditingController();
+  final _reservationAddress = TextEditingController();
   final _reservationUrl = TextEditingController();
   bool _hasReservation = false;
   final _scrollController = ScrollController();
@@ -88,6 +89,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
     _mapUrlController.dispose();
     _reservationTime.dispose();
     _reservationMeeting.dispose();
+    _reservationAddress.dispose();
     _reservationUrl.dispose();
     for (final parkingSpot in _parkingSpots) {
       parkingSpot.dispose();
@@ -423,6 +425,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
               ),
               const SizedBox(height: 12),
               TextFormField(
+                controller: _reservationAddress,
+                enabled: !_isSaving,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(labelText: '集合地址（選填）'),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
                 controller: _reservationUrl,
                 enabled: !_isSaving,
                 keyboardType: TextInputType.url,
@@ -551,6 +560,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
         _hasReservation = true;
         _reservationTime.text = reservation.localTime;
         _reservationMeeting.text = reservation.meeting ?? '';
+        _reservationAddress.text = reservation.address ?? '';
         _reservationUrl.text = reservation.url ?? '';
       }
       for (final parkingSpot in stop.parkingSpots) {
@@ -732,6 +742,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
               ? StopReservation(
                   localTime: _reservationTime.text,
                   meeting: _cleanOptional(_reservationMeeting.text),
+                  address: _cleanOptional(_reservationAddress.text),
                   url: _cleanOptional(_reservationUrl.text),
                 )
               : null,

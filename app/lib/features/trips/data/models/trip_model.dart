@@ -152,10 +152,16 @@ class ParkingSpot {
 
 /// A fixed appointment on the stop's date, expressed in trip-local time.
 class StopReservation {
-  const StopReservation({required this.localTime, this.meeting, this.url});
+  const StopReservation({
+    required this.localTime,
+    this.meeting,
+    this.address,
+    this.url,
+  });
 
   final String localTime;
   final String? meeting;
+  final String? address;
   final String? url;
 
   static final _clock = RegExp(r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$');
@@ -169,6 +175,7 @@ class StopReservation {
     return StopReservation(
       localTime: time,
       meeting: _optionalText(raw['meeting']),
+      address: _optionalText(raw['address']),
       url: _optionalText(raw['url']),
     );
   }
@@ -192,6 +199,7 @@ class StopReservation {
   Map<String, dynamic> toJson() => {
         'local_time': localTime,
         if (meeting != null) 'meeting': meeting,
+        if (address != null) 'address': address,
         if (url != null) 'url': url,
       };
 }

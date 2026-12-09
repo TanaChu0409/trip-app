@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -181,6 +182,18 @@ class OfflineCopyDetails extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(stop.time?.isNotEmpty == true ? stop.time! : '未排時間'),
+                      if (stop.reservationTime case final String time)
+                        Text('需準時 · $time（旅程當地時間）'),
+                      if (stop.meeting case final String meeting)
+                        Text('集合：$meeting'),
+                      if (stop.address case final String address) ...[
+                        Text('集合地址：$address'),
+                        TextButton.icon(
+                          icon: const Icon(Icons.copy_outlined),
+                          label: const Text('複製集合地址'),
+                          onPressed: () => _copyAddress(context, address),
+                        ),
+                      ],
                       if (stop.note?.trim().isNotEmpty == true)
                         Text(stop.note!),
                       if (stop.map?.trim().isNotEmpty == true)
@@ -192,4 +205,18 @@ class OfflineCopyDetails extends StatelessWidget {
           ],
         ],
       );
+
+  Future<void> _copyAddress(BuildContext context, String address) async {
+    var message = '已複製集合地址';
+    try {
+      await Clipboard.setData(ClipboardData(text: address));
+    } catch (_) {
+      message = '無法複製集合地址';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
 }
