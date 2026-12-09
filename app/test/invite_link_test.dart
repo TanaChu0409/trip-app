@@ -75,6 +75,22 @@ void main() {
     expect(prefs.containsKey('pending_trip_invite'), isFalse);
     first.dispose();
   });
+  test('sign-in flushes the latest exact invitation to local storage', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = InviteLinkController(prefs);
+    final remembered = controller.remember(token);
+    final replacement = 'd' * 64;
+    final replacing = controller.remember(replacement);
+    await controller.prepareForSignIn();
+    await Future.wait([remembered, replacing]);
+    expect(controller.pendingRoute, '/invite/$replacement');
+    expect(prefs.getString('pending_trip_invite'), replacement);
+    await controller.clear();
+    await controller.prepareForSignIn();
+    expect(prefs.containsKey('pending_trip_invite'), isFalse);
+    controller.dispose();
+  });
   test('RPC statuses are explicit and existing member permission is preserved',
       () {
     for (final entry in {

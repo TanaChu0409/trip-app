@@ -130,10 +130,13 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                                 preview.status == TripInviteStatus.success
                                     ? '確認加入'
                                     : '開啟行程')),
-                      ] else if (preview != null)
+                      ] else if (preview != null) ...[
                         Text(preview.status == TripInviteStatus.tripArchived
                             ? '此行程已封存，無法加入'
                             : '邀請連結已失效或已撤銷'),
+                        if (preview.status != TripInviteStatus.tripArchived)
+                          const Text('請向旅程擁有者索取新的邀請連結。'),
+                      ],
                       if (_error != null) ...[
                         Text(_error!),
                         TextButton(

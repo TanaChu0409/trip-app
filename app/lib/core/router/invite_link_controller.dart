@@ -5,7 +5,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final inviteLinkControllerProvider = Provider<InviteLinkController>(
-    (ref) => throw StateError('Invitation links have not been initialized'));
+  (ref) => throw StateError('Invitation links have not been initialized'),
+);
+
+class PendingInviteStorageException implements Exception {
+  const PendingInviteStorageException();
+}
 
 /// Only an invitation token is persisted; arbitrary redirect URLs are rejected.
 class InviteLinkController extends ChangeNotifier {
@@ -17,6 +22,7 @@ class InviteLinkController extends ChangeNotifier {
   StreamSubscription<Uri>? _subscription;
   String? _pendingToken;
   String? _lastLocation;
+  var _pendingWrite = Future<bool>.value(true);
   String? get pendingRoute =>
       _pendingToken == null ? null : '/invite/$_pendingToken';
 
@@ -49,15 +55,17 @@ class InviteLinkController extends ChangeNotifier {
       throw const FormatException('請設定有效的 INVITE_BASE_URL HTTPS 網址');
     }
     return uri.replace(
-        path: uri.path.endsWith('/') ? uri.path : '${uri.path}/');
+      path: uri.path.endsWith('/') ? uri.path : '${uri.path}/',
+    );
   }
 
   static String buildUrl(String token, {String base = baseUrl}) {
     if (!tokenPattern.hasMatch(token)) {
       throw const FormatException('Invalid invitation token');
     }
-    return parseBaseUrl(base)
-        .replace(queryParameters: {'invite': token}).toString();
+    return parseBaseUrl(
+      base,
+    ).replace(queryParameters: {'invite': token}).toString();
   }
 
   static String? tokenFromUri(Uri uri, {String base = baseUrl}) {
@@ -104,21 +112,56 @@ class InviteLinkController extends ChangeNotifier {
   }
 
   Future<void> remember(String token) async {
-    if (!tokenPattern.hasMatch(token)) return;
-    if (_pendingToken == token) return;
+    if (!tokenPattern.hasMatch(token) || _pendingToken == token) return;
     _pendingToken = token;
-    await _preferences.setString(_key, token);
-    notifyListeners();
+    await _writePending(token);
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> clear() async {
-    _pendingToken = null;
-    await _preferences.remove(_key);
-    notifyListeners();
+  /// OAuth may leave this document. Ensure the current invitation has
+  /// actually been saved before the browser leaves, and allow retry on error.
+  Future<void> prepareForSignIn() async {
+    while (true) {
+      final token = _pendingToken;
+      final stored =
+          token == null ? await _pendingWrite : await _writePending(token);
+      if (_pendingToken != token) continue;
+      if (stored) return;
+      // Retry a failed removal rather than restoring a dismissed invitation
+      // when the OAuth flow returns to a new document.
+      if (token != null) throw const PendingInviteStorageException();
+      final removed = await _writePending(null);
+      if (_pendingToken != null) continue;
+      if (!removed) throw const PendingInviteStorageException();
+      return;
+    }
   }
+
+  Future<bool> _writePending(String? token) {
+    _pendingWrite = _pendingWrite.then((_) async {
+      try {
+        return token == null
+            ? await _preferences.remove(_key)
+            : await _preferences.setString(_key, token);
+      } catch (_) {
+        return false;
+      }
+    });
+    return _pendingWrite;
+  }
+
+  Future<bool> clear() async {
+    _pendingToken = null;
+    final cleared = await _writePending(null);
+    if (!_disposed) notifyListeners();
+    return cleared;
+  }
+
+  bool _disposed = false;
 
   @override
   void dispose() {
+    _disposed = true;
     _subscription?.cancel();
     super.dispose();
   }

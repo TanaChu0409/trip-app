@@ -39,7 +39,7 @@ Future<void> main() async {
 }
 
 /// Starts the normal app after its Supabase client has been initialized.
-Future<void> runTripPlanner() async {
+Future<void> runTripPlanner({List<Override> overrides = const []}) async {
   final invites = InviteLinkController(await SharedPreferences.getInstance());
   await invites.initialize();
   final network = OfflineNetwork();
@@ -47,7 +47,11 @@ Future<void> runTripPlanner() async {
   runApp(
     ProviderScope(
       overrides: [
-        inviteLinkControllerProvider.overrideWithValue(invites),
+        ...overrides,
+        inviteLinkControllerProvider.overrideWith((ref) {
+          ref.onDispose(invites.dispose);
+          return invites;
+        }),
         offlineNetworkProvider.overrideWith((ref) {
           ref.onDispose(network.dispose);
           return network;
