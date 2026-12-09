@@ -1,3 +1,5 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trip_planner_app/features/offline/offline_copy.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_log.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +22,14 @@ class AuthService {
 
   Future<void> signOut() {
     return DiagnosticLog.instance.trace('登出', () async {
-      return _client.auth.signOut();
+      final userId = currentUser?.id;
+      try {
+        await _client.auth.signOut();
+      } finally {
+        if (userId != null && currentUser?.id != userId) {
+          await OfflineCopies(await SharedPreferences.getInstance()).clear(userId);
+        }
+      }
     });
   }
 

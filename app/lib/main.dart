@@ -1,3 +1,4 @@
+import 'package:trip_planner_app/features/offline/offline_network.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_log.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_screen.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_errors.dart';
@@ -41,9 +42,17 @@ Future<void> main() async {
 Future<void> runTripPlanner() async {
   final invites = InviteLinkController(await SharedPreferences.getInstance());
   await invites.initialize();
+  final network = OfflineNetwork();
+  await network.start();
   runApp(
     ProviderScope(
-      overrides: [inviteLinkControllerProvider.overrideWithValue(invites)],
+      overrides: [
+        inviteLinkControllerProvider.overrideWithValue(invites),
+        offlineNetworkProvider.overrideWith((ref) {
+          ref.onDispose(network.dispose);
+          return network;
+        }),
+      ],
       child: const TripPlannerApp(),
     ),
   );

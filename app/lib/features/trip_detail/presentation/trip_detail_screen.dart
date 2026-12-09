@@ -1,3 +1,4 @@
+import 'package:trip_planner_app/features/offline/offline_download_dialog.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/itinerary_import_flow.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -347,6 +348,9 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     _TripDetailAction action,
   ) async {
     switch (action) {
+      case _TripDetailAction.downloadOffline:
+        await showOfflineDownload(context, trip.id);
+        return;
       case _TripDetailAction.deleteTrip:
         await _deleteTrip(context, trip);
         return;
@@ -608,6 +612,7 @@ class _TripDetailScreenState extends State<TripDetailScreen>
 }
 
 enum _TripDetailAction {
+  downloadOffline,
   archiveTrip,
   restoreTrip,
   deleteTrip,
@@ -656,6 +661,11 @@ class _TripHeader extends StatelessWidget {
     );
   }
 
+  static const _offlineMenuItem = PopupMenuItem(
+    value: _TripDetailAction.downloadOffline,
+    child: Text('下載供離線查看'),
+  );
+
   Widget _buildMenu(BuildContext context) {
     if (trip.isArchived) {
       if (trip.role != TripRole.owner) {
@@ -663,6 +673,7 @@ class _TripHeader extends StatelessWidget {
           tooltip: '旅程操作',
           onSelected: onActionSelected,
           itemBuilder: (context) => const [
+            _offlineMenuItem,
             PopupMenuItem(
               value: _TripDetailAction.leaveTrip,
               child: Text('退出旅程'),
@@ -675,6 +686,7 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
+        _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.restoreTrip,
             child: Text('還原旅程'),
@@ -689,6 +701,7 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
+        _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.manageMembers,
             child: Text('成員管理'),
@@ -724,6 +737,7 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
+        _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.editTrip,
             child: Text('編輯旅程'),
@@ -750,6 +764,7 @@ class _TripHeader extends StatelessWidget {
       tooltip: '旅程操作',
       onSelected: onActionSelected,
       itemBuilder: (context) => const [
+        _offlineMenuItem,
         PopupMenuItem(
           value: _TripDetailAction.leaveTrip,
           child: Text('退出旅程'),

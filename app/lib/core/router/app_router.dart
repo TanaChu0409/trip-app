@@ -1,3 +1,5 @@
+import 'package:trip_planner_app/features/offline/offline_network.dart';
+import 'package:trip_planner_app/features/offline/offline_screen.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_observer.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_screen.dart';
 import 'package:go_router/go_router.dart';
@@ -16,13 +18,24 @@ import 'package:trip_planner_app/features/trips/presentation/archived_trips_scre
 final appRouterProvider = Provider<GoRouter>((ref) {
   final authStateListenable = ref.watch(authStateListenableProvider);
   final invites = ref.watch(inviteLinkControllerProvider);
+  final network = ref.watch(offlineNetworkProvider);
 
   final router = GoRouter(
     initialLocation: '/trips',
     observers: [DiagnosticObserver()],
-    refreshListenable: Listenable.merge([authStateListenable, invites]),
+    refreshListenable: Listenable.merge([authStateListenable, invites, network]),
     redirect: (context, state) {
       if (state.matchedLocation == '/diagnostics') return null;
+      final offlineRoute = state.matchedLocation == '/offline' ||
+          state.matchedLocation.startsWith('/offline/');
+      if (authStateListenable.isAuthenticated && network.isOffline) {
+        if (offlineRoute) return null;
+        // Preserve a pending invitation for when the network returns.
+        if (state.matchedLocation.startsWith('/invite/')) {
+          invites.redirect(state.matchedLocation, authenticated: true);
+        }
+        return '/offline';
+      }
       return invites.redirect(state.matchedLocation,
           authenticated: authStateListenable.isAuthenticated);
     },
@@ -37,6 +50,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/auth',
         builder: (context, state) => const AuthScreen(),
+      ),
+      GoRoute(
+        path: '/offline',
+        builder: (context, state) => const OfflineScreen(),
+        routes: [
+          GoRoute(
+            path: ':tripId',
+            builder: (context, state) => OfflineScreen(
+              key: ValueKey(state.pathParameters['tripId']),
+              tripId: state.pathParameters['tripId'],
+            ),
+          ),
+        ],
       ),
       GoRoute(
         path: '/trips',

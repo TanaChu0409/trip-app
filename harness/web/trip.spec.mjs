@@ -322,6 +322,41 @@ test('edited JSON previews without writing, then applies a move and new stop', a
   await expectImportedStops();
 });
 
+test('downloaded itinerary survives offline tab close without leaking to another account', async ({ page, context }) => {
+  test.setTimeout(110_000);
+  const title = '離線旅程測試';
+  const stop = '離線讀取的海邊';
+  await signIn(page, 'owner');
+  await createTrip(page, title);
+  await addStop(page, stop);
+  await tap(page, page.getByRole('button', { name: '旅程操作' }));
+  await tap(page, semanticText(page, '下載供離線查看'));
+  await expect(semanticText(page, '尚未下載')).toBeVisible();
+  await tap(page, page.getByRole('button', { name: '下載', exact: true }));
+  await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
+    .toContain('/offline-worker.js');
+
+  await context.setOffline(true);
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(web.href);
+  await expect(semanticText(reopened, /離線副本（唯讀）/)).toBeVisible({ timeout: 25_000 });
+  await tap(reopened, semanticText(reopened, /離線旅程測試/));
+  await expect(semanticText(reopened, /離線讀取的海邊/)).toBeVisible();
+  await expect(semanticText(reopened, /最後同步：/)).toBeVisible();
+  await expect(semanticText(reopened, /未排時間/)).toBeVisible();
+  await expect(reopened.getByRole('button', { name: '新增地點' })).toHaveCount(0);
+
+  await context.setOffline(false);
+  await tap(reopened, reopened.getByRole('button', { name: '回線上旅程' }));
+  await tap(reopened, reopened.getByRole('button', { name: '登出' }));
+  await signIn(reopened, 'invitee');
+  await tap(reopened, reopened.getByRole('button', { name: '離線行程', exact: true }));
+  await expect(semanticText(reopened, /尚未下載離線副本/)).toBeVisible();
+  await expect(semanticText(reopened, /離線旅程測試/)).toHaveCount(0);
+});
+
 async function createInvite(owner, permission) {
   await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
