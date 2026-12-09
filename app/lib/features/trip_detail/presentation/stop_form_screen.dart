@@ -13,6 +13,7 @@ import 'package:trip_planner_app/features/trip_detail/data/stop_photo_service.da
 import 'package:trip_planner_app/features/trip_detail/data/stop_service.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/stop_photo_image.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
+import 'package:trip_planner_app/features/trips/data/models/stop_transition.dart';
 import 'package:trip_planner_app/features/trips/data/trip_store.dart';
 import 'package:trip_planner_app/features/trips/presentation/widgets/trip_color_picker.dart';
 
@@ -35,6 +36,9 @@ class StopFormScreen extends StatefulWidget {
 class _StopFormScreenState extends State<StopFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _parkingSectionKey = GlobalKey();
+  final _transitionSectionKey = GlobalKey();
+  final _endTimeController = TextEditingController();
+  final _travelMinutesController = TextEditingController();
   final _reservationSectionKey = GlobalKey();
   final _reservationTime = TextEditingController();
   final _reservationMeeting = TextEditingController();
@@ -91,6 +95,8 @@ class _StopFormScreenState extends State<StopFormScreen> {
     _reservationMeeting.dispose();
     _reservationAddress.dispose();
     _reservationUrl.dispose();
+    _endTimeController.dispose();
+    _travelMinutesController.dispose();
     for (final parkingSpot in _parkingSpots) {
       parkingSpot.dispose();
     }
@@ -538,6 +544,33 @@ class _StopFormScreenState extends State<StopFormScreen> {
             ],
           ],
         ),
+        const SizedBox(height: 16),
+        _buildSectionCard(
+          context,
+          key: _transitionSectionKey,
+          title: '結束與交通時間',
+          children: [
+            TextFormField(
+              controller: _endTimeController,
+              enabled: !_isSaving,
+              decoration: const InputDecoration(
+                labelText: '預計結束時間（選填）',
+                hintText: '24 小時制，例如 12:10',
+              ),
+              validator: (_) => _validateEndTime(),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _travelMinutesController,
+              enabled: !_isSaving,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '到下一站分鐘數（選填）'),
+              validator: (_) => _validateTravelMinutes(),
+            ),
+            const SizedBox(height: 8),
+            const Text('只比對當天相鄰站點。下一站有預約時，以預約時間為準。'),
+          ],
+        ),
       ];
 
   void _initializeFormIfNeeded() {
@@ -553,6 +586,9 @@ class _StopFormScreenState extends State<StopFormScreen> {
       _noteController.text = stop.note ?? '';
       _badgeController.text = stop.badge ?? '';
       _mapUrlController.text = stop.mapUrl ?? '';
+      _endTimeController.text = stop.transition?.endTime ?? '';
+      _travelMinutesController.text =
+          stop.transition?.travelMinutes?.toString() ?? '';
       _selectedColor = stop.color;
       _isHighlight = stop.isHighlight;
       final reservation = stop.reservation;
@@ -687,6 +723,36 @@ class _StopFormScreenState extends State<StopFormScreen> {
         : '請輸入 http 或 https 網址';
   }
 
+  String? _validateEndTime() {
+    final value = _endTimeController.text.trim();
+    if (value.isEmpty) return null;
+    final minute = StopTransition.dayMinute(value);
+    if (minute == null) return '請輸入 24 小時制時間，例如 12:10';
+    final start = StopTransition.dayMinute(_timeController.text.trim());
+    if (start != null && minute < start) return '結束時間不能早於同日的抵達時間';
+    return null;
+  }
+
+  String? _validateTravelMinutes() {
+    final value = _travelMinutesController.text.trim();
+    if (value.isEmpty) return null;
+    final minutes = int.tryParse(value);
+    if (!RegExp(r'^[0-9]+$').hasMatch(value) ||
+        minutes == null ||
+        minutes > StopTransition.maxTravelMinutes) {
+      return '請輸入 0 至 1439 的整數分鐘數';
+    }
+    return null;
+  }
+
+  StopTransition? _transitionDraft() {
+    final endTime = _cleanOptional(_endTimeController.text);
+    final travel = int.tryParse(_travelMinutesController.text.trim());
+    return endTime == null && travel == null
+        ? null
+        : StopTransition(endTime: endTime, travelMinutes: travel);
+  }
+
   Future<void> _submit() async {
     final trip = _trip;
     if (trip == null || trip.isReadOnly || _isSaving) return;
@@ -705,13 +771,20 @@ class _StopFormScreenState extends State<StopFormScreen> {
     final reservationInvalid = _hasReservation &&
         (_validateReservationTime() != null ||
             _validateReservationUrl() != null);
-    if (reservationInvalid || _parkingSpots.any((draft) => !draft.isValid)) {
+    final transitionInvalid =
+        _validateEndTime() != null || _validateTravelMinutes() != null;
+    if (reservationInvalid ||
+        transitionInvalid ||
+        _parkingSpots.any((draft) => !draft.isValid)) {
       setState(() => _showMoreOptions = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _formKey.currentState?.validate();
-        final section =
-            reservationInvalid ? _reservationSectionKey : _parkingSectionKey;
+        final section = reservationInvalid
+            ? _reservationSectionKey
+            : transitionInvalid
+                ? _transitionSectionKey
+                : _parkingSectionKey;
         final sectionContext = section.currentContext;
         if (sectionContext != null) {
           Scrollable.ensureVisible(sectionContext, alignment: 0.1);
@@ -752,6 +825,7 @@ class _StopFormScreenState extends State<StopFormScreen> {
           ],
           photos: List<StopPhoto>.from(_existingPhotos),
           sortOrder: originalStop?.sortOrder ?? 0,
+          transition: _transitionDraft(),
         );
 
         var successMessage = _isEditMode ? '已更新地點' : '已新增地點';
@@ -814,9 +888,13 @@ class _StopFormScreenState extends State<StopFormScreen> {
 
         showAppSnackBar(
           SnackBar(
-            content: Text(error is StopReservationUnavailable
-                ? '預約功能尚未可用，請稍後再試。'
-                : SupabaseErrorFormatter.userMessage(error)),
+            content: Text(
+              error is StopReservationUnavailable
+                  ? '預約功能尚未可用，請稍後再試。'
+                  : error is StopTransitionUnavailable
+                      ? '交通時間功能尚未可用，請稍後再試。'
+                      : SupabaseErrorFormatter.userMessage(error),
+            ),
           ),
         );
       } finally {

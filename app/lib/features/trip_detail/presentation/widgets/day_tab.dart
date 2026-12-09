@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_store.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/stop_card.dart';
+import 'package:trip_planner_app/features/trip_detail/presentation/stop_transition_gap.dart';
 
 class DayTab extends StatefulWidget {
   const DayTab({
@@ -151,10 +152,52 @@ class _DayTabState extends State<DayTab> with AutomaticKeepAliveClientMixin {
                         ? 0
                         : 14,
               ),
-              child: _buildStopItem(context, widget.day.stops[index], index),
+              child: _buildStopWithTransition(context, index),
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildStopWithTransition(BuildContext context, int index) {
+    final stop = widget.day.stops[index];
+    final card = _buildStopItem(context, stop, index);
+    final transition = stop.transition;
+    if (transition == null) return card;
+
+    final next = index + 1 < widget.day.stops.length
+        ? widget.day.stops[index + 1]
+        : null;
+    final shortfall = transitionShortfallMinutes(widget.day, index);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card,
+        Padding(
+          padding: const EdgeInsets.only(left: 72, right: 8, top: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (transition.endTime case final end?) Text('預計結束：$end'),
+              if (transition.travelMinutes case final travel?)
+                Text(
+                  next == null
+                      ? '交通時間：$travel 分鐘（今天沒有下一站）'
+                      : '到 ${next.title}：$travel 分鐘',
+                ),
+              if (shortfall != null)
+                Text(
+                  '到 ${next!.title} 的時間少了 $shortfall 分鐘',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

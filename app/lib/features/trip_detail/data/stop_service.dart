@@ -5,6 +5,10 @@ class StopReservationUnavailable implements Exception {
   const StopReservationUnavailable();
 }
 
+class StopTransitionUnavailable implements Exception {
+  const StopTransitionUnavailable();
+}
+
 class StopService {
   StopService._();
 
@@ -24,12 +28,25 @@ class StopService {
     }
   }
 
+  // Reject writes containing a transition if the independent Pages deploy
+  // wins the race against the additive database migration.
+  Future<void> _requireTransitionColumn(StopItem stop) async {
+    if (stop.transition == null) return;
+    try {
+      await _client.from('stops').select('transition').limit(0);
+    } on PostgrestException catch (error) {
+      if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+      throw const StopTransitionUnavailable();
+    }
+  }
+
   Future<StopItem> createStop({
     required String dayId,
     required StopItem stop,
     Map<String, String> colorNames = const {},
   }) async {
     await _requireReservationColumn(stop);
+    await _requireTransitionColumn(stop);
     final data = await _client.rpc(
       'create_stop_with_color_names',
       params: {
@@ -50,6 +67,7 @@ class StopService {
     }
 
     await _requireReservationColumn(stop);
+    await _requireTransitionColumn(stop);
     final data = await _client.rpc(
       'update_stop_with_color_names',
       params: {
@@ -71,6 +89,7 @@ class StopService {
     Map<String, String> colorNames = const {},
   }) async {
     await _requireReservationColumn(stop);
+    await _requireTransitionColumn(stop);
     final data = await _client.rpc('move_stop_to_day', params: {
       'p_stop_id': stopId,
       'p_from_day_id': fromDayId,

@@ -471,12 +471,20 @@ class TripService {
 
     List<Map<String, dynamic>> rows;
     try {
-      rows = await query('$legacyColumns, reservation');
+      rows = await query('$legacyColumns, reservation, transition');
     } on PostgrestException catch (error) {
       // The Pages and database workflows run independently. Keep existing
       // trips readable while the additive reservation migration rolls out.
       if (error.code != '42703' && error.code != 'PGRST204') rethrow;
-      rows = await query(legacyColumns);
+      try {
+        rows = await query('$legacyColumns, reservation');
+      } on PostgrestException catch (reservationError) {
+        if (reservationError.code != '42703' &&
+            reservationError.code != 'PGRST204') {
+          rethrow;
+        }
+        rows = await query(legacyColumns);
+      }
     }
     final result = rows
         .map((row) => Map<String, dynamic>.from(row))

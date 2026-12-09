@@ -174,7 +174,8 @@ test('signed-out welcome shows a static sample and rejects malformed invites loc
   // group name, so match the sentence within the rendered semantics.
   await expect(semanticText(page, /自己排行程，也能和旅伴一起改/)).toBeVisible();
   await expect(semanticText(page, /可讓對方只看，或一起編輯/)).toBeVisible();
-  await tap(page, page.getByRole('button', {name: '先看範例行程（免登入）'}));
+  await tapSettledButton(page, '先看範例行程（免登入）');
+  await expect(page).toHaveURL(/#\/sample$/);
   await expect(semanticText(page, /藍灣兩日小旅行/)).toBeVisible();
   await expect(semanticText(page, /虛構旅程/)).toBeVisible();
   await expect(semanticText(page, /晨光碼頭/)).toBeVisible();
@@ -699,6 +700,56 @@ test('a moved stop stays on day two after a full browser reload', async ({ page 
     await tap(page, dayOne);
     await expect(stop.first()).not.toBeVisible();
   });
+});
+
+test('manual travel warning uses the next reservation and survives reload', async ({ page }) => {
+  const owner = await signIn(page, 'owner');
+  await createTrip(page, 'Harness Travel Timing');
+  const from = await addStop(page, 'Transit Museum');
+  const headers = { apikey: anonKey, Authorization: `Bearer ${owner.access_token}` };
+  const arrival = await page.request.patch(
+    new URL(`/rest/v1/stops?id=eq.${from.id}`, api).href,
+    { headers, data: { time: '11:00' } },
+  );
+  expect(arrival.ok(), await arrival.text()).toBeTruthy();
+  const inserted = await page.request.post(
+    new URL('/rest/v1/rpc/create_stop_with_color_names', api).href,
+    {
+      headers,
+      data: {
+        p_day_id: from.day_id,
+        p_stop: {
+          title: 'KTX Station',
+          time: '12:50',
+          sort_order: from.sort_order + 1,
+          reservation: { local_time: '12:34' },
+        },
+      },
+    },
+  );
+  expect(inserted.ok(), await inserted.text()).toBeTruthy();
+
+  await page.reload();
+  await expect(semanticText(page, /KTX Station/)).toBeVisible();
+  await tap(page, page.getByRole('button', { name: /Transit Museum/ }));
+  await expect(semanticText(page, '編輯地點')).toBeVisible();
+  await openMoreOptions(page);
+  const endTime = page.getByRole('textbox', { name: /預計結束時間/ });
+  const travel = page.getByRole('textbox', { name: /到下一站分鐘數/ });
+  await revealInForm(page, endTime);
+  await enterText(page, endTime, '12:10');
+  await revealInForm(page, travel);
+  await enterText(page, travel, '30');
+  const updated = responseFor(page, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
+  await tap(page, page.getByRole('button', { name: '儲存地點' }));
+  expect(await (await successful(await updated)).json()).toMatchObject({
+    id: from.id, transition: { end_time: '12:10', travel_minutes: 30 },
+  });
+
+  const warning = semanticText(page, /到 KTX Station 的時間少了 6 分鐘/);
+  await expect(warning).toBeVisible();
+  await page.reload();
+  await expect(warning).toBeVisible();
 });
 
 test('an invited viewer can read the shared trip but only the owner can add a stop', async ({
