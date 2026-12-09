@@ -1,3 +1,4 @@
+import 'package:trip_planner_app/features/trip_detail/presentation/widgets/itinerary_import_flow.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -352,6 +353,15 @@ class _TripDetailScreenState extends State<TripDetailScreen>
       case _TripDetailAction.leaveTrip:
         await _leaveTrip(context, trip);
         return;
+      case _TripDetailAction.importItinerary:
+        if (trip.canEdit && context.mounted) {
+          await showItineraryImport(
+            context,
+            tripId: trip.id,
+            store: _tripStore,
+          );
+        }
+        return;
       case _TripDetailAction.exportItinerary:
         await _exportItinerary(context, trip);
         return;
@@ -605,6 +615,7 @@ enum _TripDetailAction {
   editTrip,
   manageMembers,
   exportItinerary,
+  importItinerary,
 }
 
 class _TripHeader extends StatelessWidget {
@@ -691,6 +702,10 @@ class _TripHeader extends StatelessWidget {
             child: Text('匯出行程 JSON'),
           ),
           PopupMenuItem(
+            value: _TripDetailAction.importItinerary,
+            child: Text('匯入行程 JSON'),
+          ),
+          PopupMenuItem(
             value: _TripDetailAction.archiveTrip,
             child: Text('封存旅程'),
           ),
@@ -716,6 +731,10 @@ class _TripHeader extends StatelessWidget {
           PopupMenuItem(
             value: _TripDetailAction.exportItinerary,
             child: Text('匯出行程 JSON'),
+          ),
+          PopupMenuItem(
+            value: _TripDetailAction.importItinerary,
+            child: Text('匯入行程 JSON'),
           ),
           PopupMenuItem(
             value: _TripDetailAction.leaveTrip,

@@ -94,8 +94,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('旅程操作'));
       await tester.pumpAndSettle();
-      expect(find.text('編輯旅程'),
-          permission == TripPermission.editor ? findsOneWidget : findsNothing);
+      final expected =
+          permission == TripPermission.editor ? findsOneWidget : findsNothing;
+      expect(find.text('編輯旅程'), expected);
+      expect(find.text('匯入行程 JSON'), expected);
     });
   }
   testWidgets('archived owner cannot edit metadata', (tester) async {
@@ -106,6 +108,7 @@ void main() {
     await tester.tap(find.byTooltip('旅程操作'));
     await tester.pumpAndSettle();
     expect(find.text('編輯旅程'), findsNothing);
+    expect(find.text('匯入行程 JSON'), findsNothing);
   });
   testWidgets('edit validates title and submits trimmed name', (tester) async {
     final store = FakeTripStore()..trip = makeTrip(role: TripRole.owner);

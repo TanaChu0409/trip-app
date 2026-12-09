@@ -237,6 +237,91 @@ test('owner downloads a versioned UTF-8 itinerary without private metadata', asy
   expect(json.days[1].stops).toEqual([]);
 });
 
+test('edited JSON previews without writing, then applies a move and new stop', async ({ page }) => {
+  test.setTimeout(90_000);
+  const title = '匯入預覽測試';
+  const original = '原本的港口';
+  const moved = '港口散步';
+  const added = '匯入新景點';
+  const operations = page.getByRole('button', { name: '旅程操作' });
+  const stopCard = (name) => page.getByRole('button', { name: new RegExp(name) });
+
+  await signIn(page, 'owner');
+  await createTrip(page, title);
+  await addStop(page, original);
+  await expect(stopCard(original)).toBeInViewport();
+  await tap(page, operations);
+  await tap(page, semanticText(page, '匯出行程 JSON'));
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    tap(page, page.getByRole('button', { name: '下載 JSON' })),
+  ]);
+  const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
+  const originalStop = doc.days[0].stops.shift();
+  doc.days[1].stops = [
+    { ...originalStop, title: moved, time: '10:15' },
+    { title: added, time: null, note: '虛構的備註', badge: null, map_url: null },
+  ];
+
+  const upload = async () => {
+    await tap(page, operations);
+    await tap(page, semanticText(page, '匯入行程 JSON'));
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      tap(page, page.getByRole('button', { name: '選擇 JSON', exact: true })),
+    ]);
+    const pending = responseFor(page, 'POST', '/rest/v1/rpc/import_itinerary_v1');
+    await chooser.setFiles({
+      name: 'edited-itinerary.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(doc), 'utf8'),
+    });
+    const response = await successful(await pending);
+    expect(response.request().postDataJSON().p_apply).toBe(false);
+    expect((await response.json()).changes).toHaveLength(2);
+    await expect(semanticText(page, '預覽：2 筆差異')).toBeVisible();
+  };
+
+  await upload();
+  await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
+  await expect(page.getByRole('button', { name: '確認更新' })).toBeHidden();
+  await expect(stopCard(original)).toBeVisible();
+
+  await upload();
+  const refresh = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.origin === api.origin && url.pathname === '/rest/v1/trips' &&
+      response.request().method() === 'GET' &&
+      url.searchParams.get('id') === `eq.${doc.trip_id}`;
+  });
+  const [applied, refreshed] = await Promise.all([
+    responseFor(page, 'POST', '/rest/v1/rpc/import_itinerary_v1'),
+    refresh,
+    tap(page, page.getByRole('button', { name: '確認更新', exact: true })),
+  ]);
+  await successful(applied);
+  await successful(refreshed);
+  expect(applied.request().postDataJSON().p_apply).toBe(true);
+  expect((await applied.json()).changes).toHaveLength(2);
+  await expect(semanticText(page, '已更新行程（2 筆差異）。')).toBeVisible();
+
+  const expectImportedStops = async () => {
+    const first = page.getByRole('tab', { name: /第一天/ });
+    const second = page.getByRole('tab', { name: /第二天/ });
+    await tap(page, first);
+    await expect(stopCard(original)).toHaveCount(0);
+    await expect(stopCard(moved)).toHaveCount(0);
+    await tap(page, second);
+    await expect(stopCard(moved)).toBeInViewport();
+    await expect(stopCard(added)).toBeInViewport();
+  };
+  await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+  await expectImportedStops();
+  await page.reload();
+  await expectImportedStops();
+});
+
 async function createInvite(owner, permission) {
   await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));

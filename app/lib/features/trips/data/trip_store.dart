@@ -11,6 +11,7 @@ import 'package:trip_planner_app/features/trip_detail/data/parking_spot_service.
 import 'package:trip_planner_app/features/trip_detail/data/stop_service.dart';
 import 'package:trip_planner_app/features/trips/data/invite_member_result.dart';
 import 'package:trip_planner_app/features/trips/data/models/itinerary_export.dart';
+import 'package:trip_planner_app/features/trips/data/models/itinerary_import.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_member.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_realtime_service.dart';
@@ -34,6 +35,61 @@ class TripStore extends ChangeNotifier {
       return null;
     }
     return ItineraryExport.fromJson(payload, tripId: tripId);
+  }
+
+  Future<({List<ItineraryImportChange> changes, bool refreshed})> importItinerary(
+    String tripId,
+    Map<String, dynamic> document, {
+    required bool apply,
+  }) async {
+    if (findById(tripId)?.canEdit != true) {
+      throw const FormatException('沒有編輯權限，或旅程已封存。');
+    }
+    final token = _sessionToken;
+    final response = await (apply ? _withSessionGuardNoRetry : _withSessionGuard)(
+      () => _tripService.importItinerary(tripId, document, apply: apply),
+    );
+    if (token != _sessionToken) throw StateError('Session changed');
+    final rows = response['changes'];
+    if (rows is! List) throw const FormatException('無法讀取匯入結果。');
+    final changes = [
+      for (final item in rows)
+        ItineraryImportChange(
+          item['before'] as Map<String, dynamic>?,
+          item['after'] as Map<String, dynamic>,
+        ),
+    ];
+    if (!apply || changes.isEmpty) {
+      return (changes: changes, refreshed: true);
+    }
+
+    // The write is already committed. Reload only this trip over REST rather
+    // than waiting for a full reload to rejoin the Realtime channel.
+    try {
+      if (_isLoading && _loadFuture != null) {
+        await _loadFuture!.timeout(const Duration(seconds: 10));
+      }
+      if (token != _sessionToken) return (changes: changes, refreshed: false);
+      final loaded = await _withSessionGuard(
+        () => _tripService.fetchTripById(tripId),
+      ).timeout(const Duration(seconds: 10));
+      if (token != _sessionToken || loaded == null) {
+        return (changes: changes, refreshed: false);
+      }
+      final current = findById(tripId);
+      if (current == null) return (changes: changes, refreshed: false);
+      final committed = _commitTripUpdate(
+        loaded.copyWith(permission: current.permission),
+      );
+      if (committed == null) return (changes: changes, refreshed: false);
+      _persistSnapshotInBackground();
+      notifyListeners();
+      await _refreshTripReminders(committed);
+      return (changes: changes, refreshed: true);
+    } catch (error, stackTrace) {
+      DiagnosticLog.instance.error('重新載入已匯入的行程', error, stackTrace);
+      return (changes: changes, refreshed: false);
+    }
   }
 
   Future<TripInviteLinkResult> getInviteLink(String tripId) =>
