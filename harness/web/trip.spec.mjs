@@ -477,7 +477,10 @@ test('offline download repairs missing assets and preserves drafts and account i
   await expect(reopened.getByRole('button', { name: '新增地點' })).toHaveCount(0);
 
   await context.setOffline(false);
-  await tap(reopened, reopened.getByRole('button', { name: '回線上旅程' }));
+  const online = reopened.getByRole('button', { name: '回線上旅程', exact: true });
+  await expect(online).toBeEnabled();
+  await tapSettledButton(reopened, '回線上旅程');
+  await expect(reopened).toHaveURL(/#\/trips$/);
   await tap(reopened, reopened.getByRole('button', { name: '登出' }));
   await signIn(reopened, 'invitee');
   await tap(reopened, reopened.getByRole('button', { name: '離線行程', exact: true }));
