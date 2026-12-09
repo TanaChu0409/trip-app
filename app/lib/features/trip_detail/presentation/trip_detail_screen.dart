@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:trip_planner_app/core/supabase/supabase_error_formatter.dart';
 import 'package:trip_planner_app/core/theme/app_theme.dart';
 import 'package:trip_planner_app/features/trip_detail/presentation/widgets/day_tab.dart';
+import 'package:trip_planner_app/features/trip_detail/presentation/widgets/stop_candidate_screen.dart';
 import 'package:trip_planner_app/features/trips/data/invite_member_result.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 import 'package:trip_planner_app/features/trips/data/trip_store.dart';
@@ -348,6 +349,17 @@ class _TripDetailScreenState extends State<TripDetailScreen>
     _TripDetailAction action,
   ) async {
     switch (action) {
+      case _TripDetailAction.stopCandidates:
+        final dayId = await Navigator.of(context).push<String>(
+          MaterialPageRoute(builder: (_) => StopCandidateScreen(trip: trip)),
+        );
+        if (dayId == null || !mounted || trip.id != widget.tripId) return;
+        await _tripStore.reloadTrips();
+        if (!mounted || trip.id != widget.tripId) return;
+        final index =
+            _currentTrip?.days.indexWhere((day) => day.id == dayId) ?? -1;
+        if (index >= 0) _tabController.animateTo(index);
+        return;
       case _TripDetailAction.downloadOffline:
         await showOfflineDownload(context, trip.id);
         return;
@@ -621,6 +633,7 @@ enum _TripDetailAction {
   manageMembers,
   exportItinerary,
   importItinerary,
+  stopCandidates,
 }
 
 class _TripHeader extends StatelessWidget {
@@ -666,6 +679,11 @@ class _TripHeader extends StatelessWidget {
     child: Text('下載供離線查看'),
   );
 
+  static const _candidateMenuItem = PopupMenuItem(
+    value: _TripDetailAction.stopCandidates,
+    child: Text('候選地點'),
+  );
+
   Widget _buildMenu(BuildContext context) {
     if (trip.isArchived) {
       if (trip.role != TripRole.owner) {
@@ -673,6 +691,7 @@ class _TripHeader extends StatelessWidget {
           tooltip: '旅程操作',
           onSelected: onActionSelected,
           itemBuilder: (context) => const [
+            _candidateMenuItem,
             _offlineMenuItem,
             PopupMenuItem(
               value: _TripDetailAction.leaveTrip,
@@ -686,7 +705,8 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
-        _offlineMenuItem,
+          _candidateMenuItem,
+          _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.restoreTrip,
             child: Text('還原旅程'),
@@ -701,7 +721,8 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
-        _offlineMenuItem,
+          _candidateMenuItem,
+          _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.manageMembers,
             child: Text('成員管理'),
@@ -737,7 +758,8 @@ class _TripHeader extends StatelessWidget {
         tooltip: '旅程操作',
         onSelected: onActionSelected,
         itemBuilder: (context) => const [
-        _offlineMenuItem,
+          _candidateMenuItem,
+          _offlineMenuItem,
           PopupMenuItem(
             value: _TripDetailAction.editTrip,
             child: Text('編輯旅程'),
@@ -764,6 +786,7 @@ class _TripHeader extends StatelessWidget {
       tooltip: '旅程操作',
       onSelected: onActionSelected,
       itemBuilder: (context) => const [
+        _candidateMenuItem,
         _offlineMenuItem,
         PopupMenuItem(
           value: _TripDetailAction.leaveTrip,
