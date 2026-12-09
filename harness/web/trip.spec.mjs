@@ -174,7 +174,8 @@ test('signed-out welcome shows a static sample and rejects malformed invites loc
   // group name, so match the sentence within the rendered semantics.
   await expect(semanticText(page, /自己排行程，也能和旅伴一起改/)).toBeVisible();
   await expect(semanticText(page, /可讓對方只看，或一起編輯/)).toBeVisible();
-  await tap(page, page.getByRole('button', {name: '先看範例行程（免登入）'}));
+  await tapSettledButton(page, '先看範例行程（免登入）');
+  await expect(page).toHaveURL(/#\/sample$/);
   await expect(semanticText(page, /藍灣兩日小旅行/)).toBeVisible();
   await expect(semanticText(page, /虛構旅程/)).toBeVisible();
   await expect(semanticText(page, /晨光碼頭/)).toBeVisible();
@@ -477,7 +478,10 @@ test('offline download repairs missing assets and preserves drafts and account i
   await expect(reopened.getByRole('button', { name: '新增地點' })).toHaveCount(0);
 
   await context.setOffline(false);
-  await tap(reopened, reopened.getByRole('button', { name: '回線上旅程' }));
+  const online = reopened.getByRole('button', { name: '回線上旅程', exact: true });
+  await expect(online).toBeEnabled();
+  await tapSettledButton(reopened, '回線上旅程');
+  await expect(reopened).toHaveURL(/#\/trips$/);
   await tap(reopened, reopened.getByRole('button', { name: '登出' }));
   await signIn(reopened, 'invitee');
   await tap(reopened, reopened.getByRole('button', { name: '離線行程', exact: true }));
