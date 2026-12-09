@@ -354,8 +354,13 @@ class _TripDetailScreenState extends State<TripDetailScreen>
           MaterialPageRoute(builder: (_) => StopCandidateScreen(trip: trip)),
         );
         if (dayId == null || !mounted || trip.id != widget.tripId) return;
-        await _tripStore.reloadTrips();
-        if (!mounted || trip.id != widget.tripId) return;
+        final refreshed = await _tripStore.refreshTripAfterWrite(trip.id);
+        if (!mounted || !context.mounted || trip.id != widget.tripId) return;
+        if (!refreshed) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已排入地點，但未能更新畫面。請重新開啟旅程。')),
+          );
+        }
         final index =
             _currentTrip?.days.indexWhere((day) => day.id == dayId) ?? -1;
         if (index >= 0) _tabController.animateTo(index);

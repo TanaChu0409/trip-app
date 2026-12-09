@@ -63,32 +63,37 @@ class TripStore extends ChangeNotifier {
       return (changes: changes, refreshed: true);
     }
 
-    // The write is already committed. Reload only this trip over REST rather
-    // than waiting for a full reload to rejoin the Realtime channel.
+    final refreshed = await _refreshTripAfterWrite(tripId, token);
+    return (changes: changes, refreshed: refreshed);
+  }
+
+  /// Refresh a committed single-trip write without resubscribing to Realtime.
+  Future<bool> refreshTripAfterWrite(String tripId) =>
+      _refreshTripAfterWrite(tripId, _sessionToken);
+
+  Future<bool> _refreshTripAfterWrite(String tripId, int sessionToken) async {
     try {
       if (_isLoading && _loadFuture != null) {
         await _loadFuture!.timeout(const Duration(seconds: 10));
       }
-      if (token != _sessionToken) return (changes: changes, refreshed: false);
+      if (sessionToken != _sessionToken) return false;
       final loaded = await _withSessionGuard(
         () => _tripService.fetchTripById(tripId),
       ).timeout(const Duration(seconds: 10));
-      if (token != _sessionToken || loaded == null) {
-        return (changes: changes, refreshed: false);
-      }
+      if (sessionToken != _sessionToken || loaded == null) return false;
       final current = findById(tripId);
-      if (current == null) return (changes: changes, refreshed: false);
+      if (current == null) return false;
       final committed = _commitTripUpdate(
         loaded.copyWith(permission: current.permission),
       );
-      if (committed == null) return (changes: changes, refreshed: false);
+      if (committed == null) return false;
       _persistSnapshotInBackground();
       notifyListeners();
       await _refreshTripReminders(committed);
-      return (changes: changes, refreshed: true);
+      return true;
     } catch (error, stackTrace) {
-      DiagnosticLog.instance.error('重新載入已匯入的行程', error, stackTrace);
-      return (changes: changes, refreshed: false);
+      DiagnosticLog.instance.error('重新載入已修改的行程', error, stackTrace);
+      return false;
     }
   }
 
