@@ -165,10 +165,12 @@ test('signed-out welcome shows a static sample and rejects malformed invites loc
     }
   });
   await page.goto(web.href);
-  await expect(semanticText(page, '自己排行程，也能和旅伴一起改')).toBeVisible();
+  // Flutter can merge the welcome card's static copy into one accessible
+  // group name, so match the sentence within the rendered semantics.
+  await expect(semanticText(page, /自己排行程，也能和旅伴一起改/)).toBeVisible();
   await expect(semanticText(page, /可讓對方只看，或一起編輯/)).toBeVisible();
   await tap(page, page.getByRole('button', {name: '先看範例行程（免登入）'}));
-  await expect(semanticText(page, '藍灣兩日小旅行')).toBeVisible();
+  await expect(semanticText(page, /藍灣兩日小旅行/)).toBeVisible();
   await expect(semanticText(page, /虛構旅程/)).toBeVisible();
   await expect(semanticText(page, /晨光碼頭/)).toBeVisible();
   await expect(page.getByRole('button', {name: '確認加入'})).toHaveCount(0);
@@ -508,14 +510,15 @@ async function acceptInvite(invitee, { url, permission, title, ownerAuth }) {
   };
   invitee.on('request', watchInviteLookups);
   await invitee.goto(localAuthEntry(url, 'invitee').href);
-  await expect(semanticText(invitee, '你收到一則旅伴邀請')).toBeVisible();
+  await expect(semanticText(invitee, /你收到一則旅伴邀請/)).toBeVisible();
   await expect(semanticText(invitee, /登入後繼續加入/)).toBeVisible();
-  await expect(semanticText(invitee, title)).toHaveCount(0);
+  const tripTitle = new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  await expect(semanticText(invitee, tripTitle)).toHaveCount(0);
   await expect(invitee.getByRole('button', {name: '確認加入'})).toHaveCount(0);
   // Model the browser returning to the app origin with no invite in its URL.
   // The intent must have been saved, not reconstructed from a live preview.
   await invitee.goto(localAuthEntry(web, 'invitee').href);
-  await expect(semanticText(invitee, '你收到一則旅伴邀請')).toBeVisible();
+  await expect(semanticText(invitee, /你收到一則旅伴邀請/)).toBeVisible();
   expect(unauthenticatedLookups).toEqual([]);
   invitee.off('request', watchInviteLookups);
   const auth = await signInHere(invitee);
