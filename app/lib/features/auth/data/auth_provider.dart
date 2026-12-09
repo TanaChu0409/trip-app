@@ -13,6 +13,8 @@ final authStateChangesProvider = StreamProvider<bool>((ref) {
   controller.add(authService.currentSession != null);
   final subscription = authService.authStateChanges.listen((authState) {
     controller.add(authState.session != null);
+  }, onError: (Object _) {
+    // Offline refresh errors do not drop the local identity.
   });
 
   ref.onDispose(() async {
@@ -69,6 +71,8 @@ class AuthStateListenable extends ChangeNotifier {
       }
 
       notifyListeners();
+    }, onError: (Object _) {
+      // Wait for an actual signed-out event before clearing local state.
     });
   }
 

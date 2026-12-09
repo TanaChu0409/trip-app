@@ -110,6 +110,11 @@ class _TripsListScreenState extends ConsumerState<TripsListScreen> {
                   _HeroPanel(ownedTrips: ownedTrips),
                   const SizedBox(height: 24),
                   OutlinedButton.icon(
+                    onPressed: () => context.go('/offline'),
+                    icon: const Icon(Icons.cloud_off_outlined),
+                    label: const Text('離線行程'),
+                  ),
+                  OutlinedButton.icon(
                     onPressed: () => context.go('/trips/archived'),
                     icon: const Icon(Icons.archive_outlined),
                     label: const Text('封存旅程'),

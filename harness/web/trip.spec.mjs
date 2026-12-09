@@ -34,8 +34,9 @@ async function tap(page, locator) {
 
 // While Flutter slides between tabs, adjacent pages can both expose the same
 // button. Wait until exactly one is fully in view, not just first in DOM order.
-async function visibleControlBounds(locator) {
+async function visibleControlBounds(locator, { settled = false } = {}) {
   let bounds;
+  let previous;
   await expect.poll(async () => {
     const hits = await locator.evaluateAll((nodes) => nodes.flatMap((node) => {
       const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
@@ -45,8 +46,19 @@ async function visibleControlBounds(locator) {
       return inView ? [{ x: left, y: top, width, height }] : [];
     }));
     bounds = hits.length === 1 ? hits[0] : null;
-    return hits.length;
-  }, { message: 'exactly one matching Flutter control is in the viewport' }).toBe(1);
+    const stationary = bounds && previous &&
+      Math.abs(bounds.x - previous.x) < 0.5 &&
+      Math.abs(bounds.y - previous.y) < 0.5 &&
+      Math.abs(bounds.width - previous.width) < 0.5 &&
+      Math.abs(bounds.height - previous.height) < 0.5;
+    previous = bounds;
+    return settled && !stationary ? 0 : hits.length;
+  }, {
+    intervals: [125],
+    message: settled
+      ? 'one matching Flutter control is fully in view and stationary'
+      : 'exactly one matching Flutter control is in the viewport',
+  }).toBe(1);
   return bounds;
 }
 
@@ -149,7 +161,9 @@ test('mobile quick add saves with the selected day and optional details survive 
   await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
   // On this empty day, the inline action replaces the floating button.
   const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
-  const addBounds = await visibleControlBounds(add);
+  // aria-selected changes before the TabBarView finishes sliding. In the
+  // trace the single visible Add button was still offset from its final X.
+  const addBounds = await visibleControlBounds(add, { settled: true });
   await page.mouse.click(addBounds.x + addBounds.width / 2, addBounds.y + addBounds.height / 2);
   await expect(page.getByRole('button', { name: /第二天.*·/ })).toBeVisible();
   await expect(save).toBeInViewport();
@@ -320,6 +334,96 @@ test('edited JSON previews without writing, then applies a move and new stop', a
   await expectImportedStops();
   await page.reload();
   await expectImportedStops();
+});
+
+test('offline download repairs missing assets and preserves drafts and account isolation', async ({ page, context }) => {
+  test.setTimeout(150_000);
+  const title = '離線旅程測試';
+  const stop = '離線讀取的海邊';
+  await signIn(page, 'owner');
+  await createTrip(page, title);
+  await addStop(page, stop);
+  await tap(page, page.getByRole('button', { name: '旅程操作' }));
+  await tap(page, semanticText(page, '下載供離線查看'));
+  await expect(semanticText(page, '尚未下載')).toBeVisible();
+  await tap(page, page.getByRole('button', { name: '下載', exact: true }));
+  await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
+    .toContain('/offline-worker.js');
+
+  // Evict a real static file without unregistering the worker, then use the
+  // UI to repair it. Offline readiness must not be permanently false.
+  const foundAsset = () => page.evaluate(async () => {
+    const key = (await caches.keys()).find((name) => name.startsWith('trip-app-offline:'));
+    return !!(key && await (await caches.open(key)).match(new URL('offline-cjk.otf', document.baseURI)));
+  });
+  expect(await foundAsset()).toBe(true);
+  expect(await page.evaluate(async () => {
+    const key = (await caches.keys()).find((name) => name.startsWith('trip-app-offline:'));
+    return (await caches.open(key)).delete(new URL('offline-cjk.otf', document.baseURI));
+  })).toBe(true);
+  expect(await foundAsset()).toBe(false);
+  await tapSettledInviteControl(page, '更新離線副本');
+  await expect.poll(foundAsset, { timeout: 25_000 }).toBe(true);
+  await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 25_000 });
+  await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+
+  const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
+  const addBounds = await visibleControlBounds(add, { settled: true });
+  await page.mouse.click(addBounds.x + addBounds.width / 2, addBounds.y + addBounds.height / 2);
+  const draft = page.getByRole('textbox', { name: /地點名稱/ });
+  await enterText(page, draft, '還沒儲存的草稿');
+  const editorUrl = page.url();
+  await page.evaluate(() => {
+    window.tripTestSawOffline = false;
+    window.addEventListener('offline', () => requestAnimationFrame(() => {
+      window.tripTestSawOffline = true;
+    }), { once: true });
+  });
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => window.tripTestSawOffline)).toBe(true);
+  await expect(draft).toHaveValue('還沒儲存的草稿');
+  await expect(page).toHaveURL(editorUrl);
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(web.href);
+  await expect(semanticText(reopened, /離線副本（唯讀）/)).toBeVisible({ timeout: 25_000 });
+  await tap(reopened, semanticText(reopened, /離線旅程測試/));
+  await expect(semanticText(reopened, /離線讀取的海邊/)).toBeVisible();
+  await expect(semanticText(reopened, /最後同步：/)).toBeVisible();
+  await expect(semanticText(reopened, /未排時間/)).toBeVisible();
+  await expect(reopened.getByRole('button', { name: '新增地點' })).toHaveCount(0);
+
+  await context.setOffline(false);
+  await tap(reopened, reopened.getByRole('button', { name: '回線上旅程' }));
+  await tap(reopened, reopened.getByRole('button', { name: '登出' }));
+  await signIn(reopened, 'invitee');
+  await tap(reopened, reopened.getByRole('button', { name: '離線行程', exact: true }));
+  await expect(semanticText(reopened, /尚未下載離線副本/)).toBeVisible();
+  await expect(semanticText(reopened, /離線旅程測試/)).toHaveCount(0);
+
+  // A saved invitation must not replace the offline home. Once back online,
+  // the app can go to the original invitation through its normal flow.
+  const pendingToken = 'f'.repeat(64);
+  await reopened.evaluate((token) => {
+    localStorage.setItem('flutter.pending_trip_invite', JSON.stringify(token));
+  }, pendingToken);
+  await context.setOffline(true);
+  await reopened.close();
+  const pending = await context.newPage();
+  const inviteUrl = new URL(web.href);
+  inviteUrl.hash = '/invite/' + pendingToken;
+  await pending.goto(inviteUrl.href);
+  await expect(semanticText(pending, /尚未下載離線副本/)).toBeVisible({ timeout: 25_000 });
+  await expect(pending).toHaveURL(/#\/offline$/);
+  await context.setOffline(false);
+  await expect(pending.getByRole('button', { name: '回線上旅程' })).toBeEnabled();
+  const [preview] = await Promise.all([
+    responseFor(pending, 'POST', '/rest/v1/rpc/preview_trip_invite_link'),
+    tap(pending, pending.getByRole('button', { name: '回線上旅程' })),
+  ]);
+  expect(preview.request().postDataJSON().p_token).toBe(pendingToken);
 });
 
 async function createInvite(owner, permission) {

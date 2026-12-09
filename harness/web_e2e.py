@@ -62,7 +62,7 @@ def main():
         with local_web(output) as web:
             command(
                 "flutter", "build", "web", "--release", "--no-pub", "--no-web-resources-cdn",
-                "--target=tool/web_e2e_main.dart", f"--output={output}",
+                "--pwa-strategy=none", "--target=tool/web_e2e_main.dart", f"--output={output}",
                 f"--dart-define=SUPABASE_URL={api}",
                 f"--dart-define=SUPABASE_ANON_KEY={status['ANON_KEY']}",
                 f"--dart-define=INVITE_BASE_URL={web}/",
@@ -71,6 +71,10 @@ def main():
                 f"--dart-define=TRIP_E2E_INVITEE_EMAIL={invitee_email}",
                 f"--dart-define=TRIP_E2E_INVITEE_PASSWORD={invitee_password}",
                 env=db.env, cwd=app,
+            )
+            command(
+                "bash", str(ROOT / "harness" / "prepare_offline_web.sh"),
+                str(output), env=db.env, cwd=ROOT,
             )
             env = dict(
                 db.env, TRIP_E2E_WEB_URL=web, TRIP_E2E_API_URL=api,

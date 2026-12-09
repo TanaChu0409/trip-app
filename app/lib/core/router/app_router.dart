@@ -1,3 +1,5 @@
+import 'package:trip_planner_app/features/offline/offline_network.dart';
+import 'package:trip_planner_app/features/offline/offline_screen.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_observer.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_screen.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +18,11 @@ import 'package:trip_planner_app/features/trips/presentation/archived_trips_scre
 final appRouterProvider = Provider<GoRouter>((ref) {
   final authStateListenable = ref.watch(authStateListenableProvider);
   final invites = ref.watch(inviteLinkControllerProvider);
+  final network = ref.watch(offlineNetworkProvider);
+
+  // Automatic offline navigation is only for cold starts. Redirecting on
+  // every network change would dispose any open editor and lose its draft.
+  var redirectOnOfflineStart = network.isOffline;
 
   final router = GoRouter(
     initialLocation: '/trips',
@@ -23,6 +30,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshListenable: Listenable.merge([authStateListenable, invites]),
     redirect: (context, state) {
       if (state.matchedLocation == '/diagnostics') return null;
+      final isColdOfflineStart = redirectOnOfflineStart;
+      redirectOnOfflineStart = false;
+      final location = state.matchedLocation;
+      final offlineRoute = location == '/offline' ||
+          location.startsWith('/offline/');
+      if (authStateListenable.isAuthenticated && network.isOffline) {
+        // Keep the reader available even when a pending invitation would
+        // otherwise take priority on the next redirect evaluation.
+        if (offlineRoute) return null;
+        if (location.startsWith('/invite/')) {
+          invites.redirect(location, authenticated: true);
+          return '/offline';
+        }
+        if (isColdOfflineStart) return '/offline';
+      }
       return invites.redirect(state.matchedLocation,
           authenticated: authStateListenable.isAuthenticated);
     },
@@ -37,6 +59,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/auth',
         builder: (context, state) => const AuthScreen(),
+      ),
+      GoRoute(
+        path: '/offline',
+        builder: (context, state) => const OfflineScreen(),
+        routes: [
+          GoRoute(
+            path: ':tripId',
+            builder: (context, state) => OfflineScreen(
+              key: ValueKey(state.pathParameters['tripId']),
+              tripId: state.pathParameters['tripId'],
+            ),
+          ),
+        ],
       ),
       GoRoute(
         path: '/trips',
