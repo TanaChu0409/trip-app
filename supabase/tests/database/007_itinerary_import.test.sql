@@ -10,6 +10,8 @@ insert into public.trips(id,title,start_date,end_date,owner_id) values
 insert into public.days(id,trip_id,date,label,sort_order) values
  ('c3000000-0000-0000-0000-000000000001','c2000000-0000-0000-0000-000000000001','2027-03-14','第一天',0),
  ('c3000000-0000-0000-0000-000000000002','c2000000-0000-0000-0000-000000000001','2027-03-15','第二天',1);
+-- The existing custom-colour trigger checks auth.uid() even during fixture setup.
+select set_config('request.jwt.claim.sub','c1000000-0000-0000-0000-000000000001',true);
 insert into public.stops(id,day_id,title,time,note,badge,map_url,sort_order,color,is_highlight) values
  ('c4000000-0000-0000-0000-000000000001','c3000000-0000-0000-0000-000000000001','原景點','09:30',E'搭車\n步行','散步','https://example.test/map',0,'#AABBCC',true),
  ('c4000000-0000-0000-0000-000000000002','c3000000-0000-0000-0000-000000000002','省略但保留',null,null,null,null,10,null,false);
@@ -31,7 +33,6 @@ create trigger test_import_abort before insert on public.stops
 for each row execute function pg_temp.reject_test_stop();
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub','c1000000-0000-0000-0000-000000000001',true);
 do $$
 declare
   trip uuid := 'c2000000-0000-0000-0000-000000000001';

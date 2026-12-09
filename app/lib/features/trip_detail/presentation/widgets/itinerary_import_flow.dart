@@ -68,12 +68,12 @@ class _ImportDialogState extends State<_ImportDialog> {
       }
       if (!mounted) return;
       final doc = decodeItineraryImport(buffer.takeBytes(), widget.tripId);
-      final changes =
+      final result =
           await widget.store.importItinerary(widget.tripId, doc, apply: false);
       if (!mounted) return;
       setState(() {
         _document = doc;
-        _changes = changes;
+        _changes = result.changes;
       });
     } catch (error) {
       if (mounted) setState(() => _message = _errorText(error));
@@ -94,8 +94,8 @@ class _ImportDialogState extends State<_ImportDialog> {
           .importItinerary(widget.tripId, document, apply: true);
       if (!mounted) return;
       setState(() {
-        _message = widget.store.loadError == null
-            ? '已更新行程（${result.length} 筆差異）。'
+        _message = result.refreshed
+            ? '已更新行程（${result.changes.length} 筆差異）。'
             : '已更新行程，請重新整理查看最新資料。';
         _document = null;
         _changes = null;
