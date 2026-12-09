@@ -402,6 +402,28 @@ test('offline download repairs missing assets and preserves drafts and account i
   await tap(reopened, reopened.getByRole('button', { name: '離線行程', exact: true }));
   await expect(semanticText(reopened, /尚未下載離線副本/)).toBeVisible();
   await expect(semanticText(reopened, /離線旅程測試/)).toHaveCount(0);
+
+  // A saved invitation must not replace the offline home. Once back online,
+  // the app can go to the original invitation through its normal flow.
+  const pendingToken = 'f'.repeat(64);
+  await reopened.evaluate((token) => {
+    localStorage.setItem('flutter.pending_trip_invite', JSON.stringify(token));
+  }, pendingToken);
+  await context.setOffline(true);
+  await reopened.close();
+  const pending = await context.newPage();
+  const inviteUrl = new URL(web.href);
+  inviteUrl.hash = '/invite/' + pendingToken;
+  await pending.goto(inviteUrl.href);
+  await expect(semanticText(pending, /尚未下載離線副本/)).toBeVisible({ timeout: 25_000 });
+  await expect(pending).toHaveURL(/#\/offline$/);
+  await context.setOffline(false);
+  await expect(pending.getByRole('button', { name: '回線上旅程' })).toBeEnabled();
+  const [preview] = await Promise.all([
+    responseFor(pending, 'POST', '/rest/v1/rpc/preview_trip_invite_link'),
+    tap(pending, pending.getByRole('button', { name: '回線上旅程' })),
+  ]);
+  expect(preview.request().postDataJSON().p_token).toBe(pendingToken);
 });
 
 async function createInvite(owner, permission) {

@@ -30,17 +30,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshListenable: Listenable.merge([authStateListenable, invites]),
     redirect: (context, state) {
       if (state.matchedLocation == '/diagnostics') return null;
-      if (redirectOnOfflineStart) {
-        redirectOnOfflineStart = false;
-        final offlineRoute = state.matchedLocation == '/offline' ||
-            state.matchedLocation.startsWith('/offline/');
-        if (!offlineRoute && authStateListenable.isAuthenticated) {
-          // Save a pending invitation for when the network returns.
-          if (state.matchedLocation.startsWith('/invite/')) {
-            invites.redirect(state.matchedLocation, authenticated: true);
-          }
+      final isColdOfflineStart = redirectOnOfflineStart;
+      redirectOnOfflineStart = false;
+      final location = state.matchedLocation;
+      final offlineRoute = location == '/offline' ||
+          location.startsWith('/offline/');
+      if (authStateListenable.isAuthenticated && network.isOffline) {
+        // Keep the reader available even when a pending invitation would
+        // otherwise take priority on the next redirect evaluation.
+        if (offlineRoute) return null;
+        if (location.startsWith('/invite/')) {
+          invites.redirect(location, authenticated: true);
           return '/offline';
         }
+        if (isColdOfflineStart) return '/offline';
       }
       return invites.redirect(state.matchedLocation,
           authenticated: authStateListenable.isAuthenticated);
