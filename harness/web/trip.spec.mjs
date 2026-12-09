@@ -64,7 +64,7 @@ async function visibleControlBounds(locator, { settled = false } = {}) {
 
 // Flutter moves the invite sheet as it opens and when its content changes.
 // Sample across polling intervals before sending a physical click.
-async function tapSettledInviteControl(page, name) {
+async function tapSettledButton(page, name) {
   const control = page.getByRole('button', { name, exact: true });
   let previous;
   let point;
@@ -87,7 +87,7 @@ async function tapSettledInviteControl(page, name) {
     if (!stationary) return false;
     point = { x, y };
     return true;
-  }, { intervals: [125], message: `invite button "${name}" has settled in the viewport` }).toBe(true);
+  }, { intervals: [125], message: `button "${name}" has settled in the viewport` }).toBe(true);
   await page.mouse.click(point.x, point.y);
 }
 
@@ -109,11 +109,11 @@ async function enterText(page, field, value, { replace = false } = {}) {
   await expect(editor).toHaveValue(value);
 }
 
-function responseFor(page, method, path) {
+function responseFor(page, method, path, options) {
   return page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.origin === api.origin && url.pathname === path && response.request().method() === method;
-  });
+  }, options);
 }
 
 async function successful(response) {
@@ -128,9 +128,14 @@ function localAuthEntry(url, role) {
 }
 
 async function signInHere(page) {
-  const signedIn = responseFor(page, 'POST', '/auth/v1/token');
-  await tap(page, page.getByRole('button', { name: '以 Google 帳號登入' }));
-  return (await successful(await signedIn)).json();
+  // Headless Chromium otherwise may only focus a background tab on the
+  // first physical click. The test still signs in via the production button.
+  await page.bringToFront();
+  const [signedIn] = await Promise.all([
+    responseFor(page, 'POST', '/auth/v1/token', {timeout: 20_000}),
+    tapSettledButton(page, '以 Google 帳號登入'),
+  ]);
+  return (await successful(signedIn)).json();
 }
 
 async function signIn(page, role, url = web) {
@@ -400,7 +405,7 @@ test('offline download repairs missing assets and preserves drafts and account i
     return (await caches.open(key)).delete(new URL('offline-cjk.otf', document.baseURI));
   })).toBe(true);
   expect(await foundAsset()).toBe(false);
-  await tapSettledInviteControl(page, '更新離線副本');
+  await tapSettledButton(page, '更新離線副本');
   await expect.poll(foundAsset, { timeout: 25_000 }).toBe(true);
   await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 25_000 });
   await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
@@ -467,14 +472,14 @@ async function createInvite(owner, permission) {
   await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
   await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeVisible();
-  await tapSettledInviteControl(owner, '分享連結');
+  await tapSettledButton(owner, '分享連結');
   // Both modes have a "可編輯" button. Never select email permissions by mistake.
   await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeHidden();
   await expect(owner.getByRole('button', { name: '產生邀請連結', exact: true })).toBeEnabled();
-  await tapSettledInviteControl(owner, permission === 'viewer' ? '唯讀' : '可編輯');
+  await tapSettledButton(owner, permission === 'viewer' ? '唯讀' : '可編輯');
   const [created] = await Promise.all([
     responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link'),
-    tapSettledInviteControl(owner, '產生邀請連結'),
+    tapSettledButton(owner, '產生邀請連結'),
   ]);
   const result = await (await successful(created)).json();
   expect(result).toMatchObject({ status: 'success', permission });
@@ -546,11 +551,11 @@ test('a signed-in traveler can preview a valid invite and sees safe recovery if 
   const travelerContext = await browser.newContext();
   try {
     const owner = await ownerContext.newPage();
-    const traveler = await travelerContext.newPage();
     const ownerAuth = await signIn(owner, 'owner');
     const title = '邀請失效預覽測試';
     const trip = await createTrip(owner, title);
     const invite = await createInvite(owner, 'viewer');
+    const traveler = await travelerContext.newPage();
     await signIn(traveler, 'invitee');
     // Wait for the authenticated app, not just the token endpoint response,
     // before opening the invitation in a new document.
