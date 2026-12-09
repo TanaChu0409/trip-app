@@ -34,8 +34,9 @@ async function tap(page, locator) {
 
 // While Flutter slides between tabs, adjacent pages can both expose the same
 // button. Wait until exactly one is fully in view, not just first in DOM order.
-async function visibleControlBounds(locator) {
+async function visibleControlBounds(locator, { settled = false } = {}) {
   let bounds;
+  let previous;
   await expect.poll(async () => {
     const hits = await locator.evaluateAll((nodes) => nodes.flatMap((node) => {
       const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
@@ -45,8 +46,19 @@ async function visibleControlBounds(locator) {
       return inView ? [{ x: left, y: top, width, height }] : [];
     }));
     bounds = hits.length === 1 ? hits[0] : null;
-    return hits.length;
-  }, { message: 'exactly one matching Flutter control is in the viewport' }).toBe(1);
+    const stationary = bounds && previous &&
+      Math.abs(bounds.x - previous.x) < 0.5 &&
+      Math.abs(bounds.y - previous.y) < 0.5 &&
+      Math.abs(bounds.width - previous.width) < 0.5 &&
+      Math.abs(bounds.height - previous.height) < 0.5;
+    previous = bounds;
+    return settled && !stationary ? 0 : hits.length;
+  }, {
+    intervals: [125],
+    message: settled
+      ? 'one matching Flutter control is fully in view and stationary'
+      : 'exactly one matching Flutter control is in the viewport',
+  }).toBe(1);
   return bounds;
 }
 
@@ -149,7 +161,9 @@ test('mobile quick add saves with the selected day and optional details survive 
   await expect(dayTwo).toHaveAttribute('aria-selected', 'true');
   // On this empty day, the inline action replaces the floating button.
   const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
-  const addBounds = await visibleControlBounds(add);
+  // aria-selected changes before the TabBarView finishes sliding. In the
+  // trace the single visible Add button was still offset from its final X.
+  const addBounds = await visibleControlBounds(add, { settled: true });
   await page.mouse.click(addBounds.x + addBounds.width / 2, addBounds.y + addBounds.height / 2);
   await expect(page.getByRole('button', { name: /第二天.*·/ })).toBeVisible();
   await expect(save).toBeInViewport();
