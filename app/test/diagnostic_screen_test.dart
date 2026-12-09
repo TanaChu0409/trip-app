@@ -40,8 +40,12 @@ void main() {
     invites.dispose();
   });
   testWidgets('login entry works without a session', (tester) async {
-    await tester.pumpWidget(
-        const ProviderScope(child: MaterialApp(home: AuthScreen())));
+    SharedPreferences.setMockInitialValues({});
+    final invites = InviteLinkController(await SharedPreferences.getInstance());
+    addTearDown(invites.dispose);
+    await tester.pumpWidget(ProviderScope(overrides: [
+      inviteLinkControllerProvider.overrideWithValue(invites),
+    ], child: const MaterialApp(home: AuthScreen())));
     await tester.tap(find.text('操作紀錄'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticScreen), findsOneWidget);

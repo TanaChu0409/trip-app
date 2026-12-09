@@ -39,9 +39,10 @@
     // route and remove the query token so refresh after leaving cannot rejoin.
     const entryUrl = new URL(window.location.href);
     const inviteTokens = entryUrl.searchParams.getAll('invite');
-    if (inviteTokens.length === 1 && /^[0-9a-f]{64}$/.test(inviteTokens[0])) {
+    if (inviteTokens.length > 0) {
       entryUrl.searchParams.delete('invite');
-      entryUrl.hash = '/invite/' + inviteTokens[0];
+      entryUrl.hash = inviteTokens.length === 1 && /^[0-9a-f]{64}$/.test(inviteTokens[0])
+        ? '/invite/' + inviteTokens[0] : '/invite-unavailable';
       window.history.replaceState(null, '', entryUrl.toString());
     }
   </script>

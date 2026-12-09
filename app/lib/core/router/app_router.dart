@@ -1,3 +1,4 @@
+import 'package:trip_planner_app/features/auth/presentation/sample_itinerary_screen.dart';
 import 'package:trip_planner_app/features/offline/offline_network.dart';
 import 'package:trip_planner_app/features/offline/offline_screen.dart';
 import 'package:trip_planner_app/core/diagnostics/diagnostic_observer.dart';
@@ -29,10 +30,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     observers: [DiagnosticObserver()],
     refreshListenable: Listenable.merge([authStateListenable, invites]),
     redirect: (context, state) {
-      if (state.matchedLocation == '/diagnostics') return null;
+      final location = state.matchedLocation;
+      if (location == '/diagnostics' ||
+          location == '/sample' ||
+          location == '/invite-unavailable') {
+        return null;
+      }
+      if (location.startsWith('/invite/') &&
+          !InviteLinkController.tokenPattern.hasMatch(
+              location.substring('/invite/'.length))) {
+        return '/invite-unavailable';
+      }
       final isColdOfflineStart = redirectOnOfflineStart;
       redirectOnOfflineStart = false;
-      final location = state.matchedLocation;
       final offlineRoute = location == '/offline' ||
           location.startsWith('/offline/');
       if (authStateListenable.isAuthenticated && network.isOffline) {
@@ -49,6 +59,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           authenticated: authStateListenable.isAuthenticated);
     },
     routes: [
+      GoRoute(
+        path: '/sample',
+        builder: (context, state) => const SampleItineraryScreen(),
+      ),
+      GoRoute(
+        path: '/invite-unavailable',
+        builder: (context, state) => const InvalidInvitationScreen(),
+      ),
       GoRoute(
           path: '/diagnostics',
           builder: (context, state) => const DiagnosticScreen()),

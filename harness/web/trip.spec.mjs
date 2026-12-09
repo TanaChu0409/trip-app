@@ -64,7 +64,7 @@ async function visibleControlBounds(locator, { settled = false } = {}) {
 
 // Flutter moves the invite sheet as it opens and when its content changes.
 // Sample across polling intervals before sending a physical click.
-async function tapSettledInviteControl(page, name) {
+async function tapSettledButton(page, name) {
   const control = page.getByRole('button', { name, exact: true });
   let previous;
   let point;
@@ -87,7 +87,7 @@ async function tapSettledInviteControl(page, name) {
     if (!stationary) return false;
     point = { x, y };
     return true;
-  }, { intervals: [125], message: `invite button "${name}" has settled in the viewport` }).toBe(true);
+  }, { intervals: [125], message: `button "${name}" has settled in the viewport` }).toBe(true);
   await page.mouse.click(point.x, point.y);
 }
 
@@ -109,11 +109,11 @@ async function enterText(page, field, value, { replace = false } = {}) {
   await expect(editor).toHaveValue(value);
 }
 
-function responseFor(page, method, path) {
+function responseFor(page, method, path, options) {
   return page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.origin === api.origin && url.pathname === path && response.request().method() === method;
-  });
+  }, options);
 }
 
 async function successful(response) {
@@ -121,11 +121,26 @@ async function successful(response) {
   return response;
 }
 
+function localAuthEntry(url, role) {
+  const entry = new URL(url);
+  entry.searchParams.set('e2e-role', role);
+  return entry;
+}
+
+async function signInHere(page) {
+  // Headless Chromium otherwise may only focus a background tab on the
+  // first physical click. The test still signs in via the production button.
+  await page.bringToFront();
+  const [signedIn] = await Promise.all([
+    responseFor(page, 'POST', '/auth/v1/token', {timeout: 20_000}),
+    tapSettledButton(page, '以 Google 帳號登入'),
+  ]);
+  return (await successful(signedIn)).json();
+}
+
 async function signIn(page, role, url = web) {
-  await page.goto(url.href);
-  const signedIn = responseFor(page, 'POST', '/auth/v1/token');
-  await tap(page, page.getByRole('button', { name: `Sign in as local ${role}` }));
-  return (await successful(await signedIn)).json();
+  await page.goto(localAuthEntry(url, role).href);
+  return signInHere(page);
 }
 
 async function createTrip(page, title) {
@@ -146,6 +161,33 @@ async function addStop(page, title) {
   await tap(page, page.getByRole('button', { name: '儲存地點' }));
   return (await successful(await created)).json();
 }
+
+test('signed-out welcome shows a static sample and rejects malformed invites locally', async ({ page }) => {
+  const privateRequests = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/rest/v1/')) {
+      privateRequests.push(request.url());
+    }
+  });
+  await page.goto(web.href);
+  // Flutter can merge the welcome card's static copy into one accessible
+  // group name, so match the sentence within the rendered semantics.
+  await expect(semanticText(page, /自己排行程，也能和旅伴一起改/)).toBeVisible();
+  await expect(semanticText(page, /可讓對方只看，或一起編輯/)).toBeVisible();
+  await tap(page, page.getByRole('button', {name: '先看範例行程（免登入）'}));
+  await expect(semanticText(page, /藍灣兩日小旅行/)).toBeVisible();
+  await expect(semanticText(page, /虛構旅程/)).toBeVisible();
+  await expect(semanticText(page, /晨光碼頭/)).toBeVisible();
+  await expect(page.getByRole('button', {name: '確認加入'})).toHaveCount(0);
+  await tap(page, page.getByRole('button', {name: '返回登入頁'}));
+  await expect(page.getByRole('button', {name: '以 Google 帳號登入'})).toBeVisible();
+  const invalid = new URL(web.href);
+  invalid.searchParams.set('invite', 'not-a-real-link');
+  await page.goto(invalid.href);
+  await expect(semanticText(page, /邀請連結不完整或無效/)).toBeVisible();
+  await expect(page).toHaveURL(/#\/invite-unavailable$/);
+  expect(privateRequests).toEqual([]);
+});
 
 test('mobile quick add saves with the selected day and optional details survive collapsing', async ({ page }) => {
   const title = 'Harness Quick Add Stop';
@@ -363,7 +405,7 @@ test('offline download repairs missing assets and preserves drafts and account i
     return (await caches.open(key)).delete(new URL('offline-cjk.otf', document.baseURI));
   })).toBe(true);
   expect(await foundAsset()).toBe(false);
-  await tapSettledInviteControl(page, '更新離線副本');
+  await tapSettledButton(page, '更新離線副本');
   await expect.poll(foundAsset, { timeout: 25_000 }).toBe(true);
   await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 25_000 });
   await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
@@ -430,14 +472,14 @@ async function createInvite(owner, permission) {
   await owner.bringToFront();
   await tap(owner, owner.getByRole('button', { name: '邀請成員', exact: true }));
   await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeVisible();
-  await tapSettledInviteControl(owner, '分享連結');
+  await tapSettledButton(owner, '分享連結');
   // Both modes have a "可編輯" button. Never select email permissions by mistake.
   await expect(owner.getByRole('textbox', { name: '對方的 Email' })).toBeHidden();
   await expect(owner.getByRole('button', { name: '產生邀請連結', exact: true })).toBeEnabled();
-  await tapSettledInviteControl(owner, permission === 'viewer' ? '唯讀' : '可編輯');
+  await tapSettledButton(owner, permission === 'viewer' ? '唯讀' : '可編輯');
   const [created] = await Promise.all([
     responseFor(owner, 'POST', '/rest/v1/rpc/create_trip_invite_link'),
-    tapSettledInviteControl(owner, '產生邀請連結'),
+    tapSettledButton(owner, '產生邀請連結'),
   ]);
   const result = await (await successful(created)).json();
   expect(result).toMatchObject({ status: 'success', permission });
@@ -466,7 +508,25 @@ async function createInvite(owner, permission) {
 }
 
 async function acceptInvite(invitee, { url, permission, title, ownerAuth }) {
-  const auth = await signIn(invitee, 'invitee', url);
+  const unauthenticatedLookups = [];
+  const watchInviteLookups = (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/rest/v1/')) unauthenticatedLookups.push(path);
+  };
+  invitee.on('request', watchInviteLookups);
+  await invitee.goto(localAuthEntry(url, 'invitee').href);
+  await expect(semanticText(invitee, /你收到一則旅伴邀請/)).toBeVisible();
+  await expect(semanticText(invitee, /登入後繼續加入/)).toBeVisible();
+  const tripTitle = new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  await expect(semanticText(invitee, tripTitle)).toHaveCount(0);
+  await expect(invitee.getByRole('button', {name: '確認加入'})).toHaveCount(0);
+  // Model the browser returning to the app origin with no invite in its URL.
+  // The intent must have been saved, not reconstructed from a live preview.
+  await invitee.goto(localAuthEntry(web, 'invitee').href);
+  await expect(semanticText(invitee, /你收到一則旅伴邀請/)).toBeVisible();
+  expect(unauthenticatedLookups).toEqual([]);
+  invitee.off('request', watchInviteLookups);
+  const auth = await signInHere(invitee);
   expect(auth.user.id).not.toBe(ownerAuth.user.id);
   const permissionLabel = permission === 'viewer' ? '唯讀' : '可編輯';
   await expect(semanticText(invitee, `加入權限：${permissionLabel}`)).toBeVisible();
@@ -484,6 +544,44 @@ async function closeInviteSheet(owner) {
   await owner.mouse.click(30, 50);
   await expect(owner.getByRole('button', { name: '重設連結並套用權限' })).not.toBeVisible();
 }
+
+test('a signed-in traveler can preview a valid invite and sees safe recovery if it is revoked', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const ownerContext = await browser.newContext();
+  const travelerContext = await browser.newContext();
+  try {
+    const owner = await ownerContext.newPage();
+    const ownerAuth = await signIn(owner, 'owner');
+    const title = '邀請失效預覽測試';
+    const trip = await createTrip(owner, title);
+    const invite = await createInvite(owner, 'viewer');
+    const traveler = await travelerContext.newPage();
+    await signIn(traveler, 'invitee');
+    // Wait for the authenticated app, not just the token endpoint response,
+    // before opening the invitation in a new document.
+    await expect(traveler.getByRole('button', {name: '新增旅程'})).toBeVisible();
+    await traveler.goto(invite.href);
+    await expect(semanticText(traveler, title)).toBeVisible();
+    await expect(semanticText(traveler, '加入權限：唯讀')).toBeVisible();
+    await expect(traveler.getByRole('button', {name: '確認加入'})).toBeVisible();
+    const revoked = await ownerContext.request.post(
+      new URL('/rest/v1/rpc/revoke_trip_invite_link', api).href, {
+        headers: {apikey: anonKey, Authorization: `Bearer ${ownerAuth.access_token}`},
+        data: {p_trip_id: trip.id},
+      },
+    );
+    expect(revoked.ok()).toBe(true);
+    expect(await revoked.json()).toMatchObject({status: 'success'});
+    await traveler.reload();
+    await expect(semanticText(traveler, '邀請連結已失效或已撤銷')).toBeVisible();
+    await expect(semanticText(traveler, /索取新的邀請連結/)).toBeVisible();
+    await expect(semanticText(traveler, title)).toHaveCount(0);
+    await expect(traveler.getByRole('button', {name: '確認加入'})).toHaveCount(0);
+  } finally {
+    await travelerContext.close();
+    await ownerContext.close();
+  }
+});
 
 test('a moved stop stays on day two after a full browser reload', async ({ page }) => {
   const tripTitle = 'Harness Web Trip';
