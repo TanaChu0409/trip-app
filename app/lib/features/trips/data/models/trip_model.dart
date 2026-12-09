@@ -1,3 +1,5 @@
+import 'stop_transition.dart';
+
 enum TripRole { owner, guest }
 
 enum TripPermission { editor, viewer }
@@ -210,6 +212,7 @@ class StopItem {
     this.parkingSpots = const [],
     this.photos = const [],
     this.sortOrder = 0,
+    this.transition,
   });
 
   final String? id;
@@ -225,6 +228,7 @@ class StopItem {
   final List<ParkingSpot> parkingSpots;
   final List<StopPhoto> photos;
   final int sortOrder;
+  final StopTransition? transition;
 
   StopItem copyWith({
     String? id,
@@ -252,6 +256,7 @@ class StopItem {
       parkingSpots: parkingSpots ?? this.parkingSpots,
       photos: photos ?? this.photos,
       sortOrder: sortOrder ?? this.sortOrder,
+      transition: transition,
     );
   }
 
@@ -267,6 +272,7 @@ class StopItem {
       'is_highlight': isHighlight,
       'reservation': reservation?.toJson(),
       'sort_order': sortOrder,
+      'transition': transition?.toJson(),
     };
   }
 
@@ -288,6 +294,7 @@ class StopItem {
       parkingSpots: parkingSpots,
       photos: photos,
       sortOrder: json['sort_order'] as int? ?? 0,
+      transition: StopTransition.fromJson(json['transition']),
     );
   }
 
