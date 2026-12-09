@@ -711,10 +711,7 @@ test('manual travel warning uses the next reservation and survives reload', asyn
   await revealInForm(page, endTime);
   await enterText(page, endTime, '12:10');
   await revealInForm(page, travel);
-  await tap(page, travel);
-  await expect(travel).toBeFocused();
-  await page.keyboard.insertText('30');
-  await expect(travel).toHaveValue('30');
+  await enterText(page, travel, '30');
   const updated = responseFor(page, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
   await tap(page, page.getByRole('button', { name: '儲存地點' }));
   expect(await (await successful(await updated)).json()).toMatchObject({
