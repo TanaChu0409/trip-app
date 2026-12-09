@@ -181,6 +181,14 @@ class OfflineCopyDetails extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(stop.time?.isNotEmpty == true ? stop.time! : '未排時間'),
+                      if (stop.reservationTime case final String time)
+                        Text('需準時 · $time（旅程當地時間）'),
+                      if (stop.meeting case final String meeting)
+                        Text('集合：$meeting'),
+                      if (stop.address case final String address) ...[
+                        const Text('集合地址（可複製）'),
+                        SelectableText(address),
+                      ],
                       if (stop.note?.trim().isNotEmpty == true)
                         Text(stop.note!),
                       if (stop.map?.trim().isNotEmpty == true)

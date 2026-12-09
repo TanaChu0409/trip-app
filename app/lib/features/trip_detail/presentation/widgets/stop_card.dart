@@ -117,6 +117,8 @@ class StopCard extends StatelessWidget {
                       ),
                       if (reservation.meeting case final String meeting)
                         Text('集合：$meeting'),
+                      if (reservation.address case final String address)
+                        SelectableText('集合地址：$address'),
                       if (bookingUri != null)
                         TextButton.icon(
                           onPressed: () => _openMap(

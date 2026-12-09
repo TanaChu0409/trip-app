@@ -25,6 +25,12 @@ const _trip = TripSummary(
           timeLabel: '09:30',
           note: '先去買車票',
           mapUrl: 'https://example.test/maps',
+          reservation: StopReservation(
+            localTime: '09:45',
+            meeting: '車站北門',
+            address: '中央大路 100 號',
+            url: 'https://example.test/private-booking',
+          ),
           photos: [
             StopPhoto(storagePath: 'private/photo.jpg', url: 'signed-photo'),
           ],
@@ -46,6 +52,7 @@ void main() {
       'signed-photo',
       'private/photo.jpg',
       'must-not-save',
+      'private-booking',
       'permission'
     ]) {
       expect(json, isNot(contains(absent)));
@@ -57,13 +64,27 @@ void main() {
     final restored = OfflineCopies(await SharedPreferences.getInstance())
         .get('account-a', copy.id)!;
     expect(restored.syncedAt, copy.syncedAt);
-    expect(restored.days.single.stops.single.map, 'https://example.test/maps');
+    final stop = restored.days.single.stops.single;
+    expect(stop.map, 'https://example.test/maps');
+    expect(stop.reservationTime, '09:45');
+    expect(stop.meeting, '車站北門');
+    expect(stop.address, '中央大路 100 號');
     await saved.save('account-b', copy);
     await saved.clear('account-a');
     expect(saved.list('account-a'), isEmpty);
     expect(saved.list('account-b'), hasLength(1));
     await saved.remove('account-b', copy.id);
     expect(saved.list('account-b'), isEmpty);
+  });
+
+  test('legacy snapshots remain readable without fabricating an address', () {
+    final stop = OfflineStop.fromJson({
+      'title': '舊景點',
+      'map': 'https://maps.app.goo.gl/short',
+    });
+    expect(stop.reservationTime, isNull);
+    expect(stop.meeting, isNull);
+    expect(stop.address, isNull);
   });
 
   testWidgets('read-only copy shows day, time, note, link text and sync time',
@@ -78,6 +99,10 @@ void main() {
     expect(find.text('海雲台'), findsOneWidget);
     expect(find.text('09:30'), findsOneWidget);
     expect(find.text('先去買車票'), findsOneWidget);
+    expect(find.text('需準時 · 09:45（旅程當地時間）'), findsOneWidget);
+    expect(find.text('集合：車站北門'), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, '中央大路 100 號'), findsOneWidget);
+    expect(find.textContaining('private-booking'), findsNothing);
     expect(find.text('地圖／地址：https://example.test/maps'), findsOneWidget);
     expect(find.text(offlineSyncLabel(copy.syncedAt)), findsOneWidget);
     expect(

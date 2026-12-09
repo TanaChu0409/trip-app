@@ -421,9 +421,24 @@ test('offline download repairs missing assets and preserves drafts and account i
   test.setTimeout(150_000);
   const title = '離線旅程測試';
   const stop = '離線讀取的海邊';
-  await signIn(page, 'owner');
+  const owner = await signIn(page, 'owner');
   await createTrip(page, title);
-  await addStop(page, stop);
+  const savedStop = await addStop(page, stop);
+  const updated = await page.request.patch(
+    new URL(`/rest/v1/stops?id=eq.${savedStop.id}`, api).href,
+    {
+      headers: { apikey: anonKey, Authorization: `Bearer ${owner.access_token}` },
+      data: { reservation: {
+        local_time: '14:20',
+        meeting: '車站北門',
+        address: '中央大路 100 號',
+        url: 'https://example.test/private-booking',
+      } },
+    },
+  );
+  expect(updated.ok()).toBeTruthy();
+  await page.reload();
+  await expect(semanticText(page, /需準時 · 14:20/)).toBeVisible();
   await tap(page, page.getByRole('button', { name: '旅程操作' }));
   await tap(page, semanticText(page, '下載供離線查看'));
   await expect(semanticText(page, '尚未下載')).toBeVisible();
@@ -474,6 +489,14 @@ test('offline download repairs missing assets and preserves drafts and account i
   await expect(semanticText(reopened, /離線讀取的海邊/)).toBeVisible();
   await expect(semanticText(reopened, /最後同步：/)).toBeVisible();
   await expect(semanticText(reopened, /未排時間/)).toBeVisible();
+  await expect(semanticText(reopened, /需準時 · 14:20（旅程當地時間）/)).toBeVisible();
+  await expect(semanticText(reopened, /集合：車站北門/)).toBeVisible();
+  await expect(semanticText(reopened, /中央大路 100 號/)).toBeVisible();
+  await expect(semanticText(reopened, /private-booking/)).toHaveCount(0);
+  expect(await reopened.evaluate(() => Object.keys(localStorage)
+    .filter((key) => key.includes('offline_trip_v1:'))
+    .map((key) => JSON.stringify(JSON.parse(localStorage.getItem(key))))))
+    .toEqual([expect.not.stringContaining('private-booking')]);
   await expect(reopened.getByRole('button', { name: '新增地點' })).toHaveCount(0);
 
   await context.setOffline(false);
