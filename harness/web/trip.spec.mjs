@@ -255,6 +255,45 @@ test('mobile quick add saves with the selected day and optional details survive 
   });
 });
 
+test('mark a timed stop as a reservation and retain it after reload', async ({ page }) => {
+  const title = 'Harness Reservation Stop';
+  const owner = await signIn(page, 'owner');
+  await createTrip(page, 'Harness Reservation Trip');
+  const stop = await addStop(page, title);
+  // Seed the arrival time through the real database API. The form suggests
+  // this existing time as the reservation time without changing the arrival.
+  const seeded = await page.request.patch(
+    new URL(`/rest/v1/stops?id=eq.${stop.id}`, api).href,
+    {
+      headers: { apikey: anonKey, Authorization: `Bearer ${owner.access_token}` },
+      data: { time: '14:20:00' },
+    },
+  );
+  expect(seeded.ok()).toBeTruthy();
+  const fetched = responseFor(page, 'GET', '/rest/v1/stops');
+  await page.reload();
+  const initial = await (await successful(await fetched)).json();
+  expect(initial.find((row) => row.id === stop.id)?.time).toBe('14:20:00');
+
+  await tap(page, semanticText(page, new RegExp(title)));
+  await expect(semanticText(page, '編輯地點')).toBeVisible();
+  await openMoreOptions(page);
+  const marker = semanticText(page, /有預約／需準時/);
+  await revealInForm(page, marker);
+  await tap(page, marker);
+  await expect(semanticText(page, /預約時間（旅程當地時間）/)).toBeVisible();
+  const updated = responseFor(page, 'POST', '/rest/v1/rpc/update_stop_with_color_names');
+  await tap(page, page.getByRole('button', { name: '儲存地點' }));
+  expect(await (await successful(await updated)).json()).toMatchObject({
+    id: stop.id, time: '14:20:00', reservation: { local_time: '14:20' },
+  });
+  const label = semanticText(page, /需準時 · 14:20（當地時間）/);
+  await expect(label).toBeVisible();
+  await page.reload();
+  await expect(label).toBeVisible();
+  await expect(page.getByRole('button', { name: '開啟訂位連結' })).toHaveCount(0);
+});
+
 test('owner downloads a versioned UTF-8 itinerary without private metadata', async ({ page }) => {
   const title = '行程匯出測試';
   const stopTitle = '海邊散步';

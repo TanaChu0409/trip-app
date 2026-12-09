@@ -1,6 +1,10 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:trip_planner_app/features/trips/data/models/trip_model.dart';
 
+class StopReservationUnavailable implements Exception {
+  const StopReservationUnavailable();
+}
+
 class StopService {
   StopService._();
 
@@ -8,11 +12,24 @@ class StopService {
 
   SupabaseClient get _client => Supabase.instance.client;
 
+  // Do not silently save a stop without its reservation if the web build
+  // becomes available before the database migration and schema-cache refresh.
+  Future<void> _requireReservationColumn(StopItem stop) async {
+    if (stop.reservation == null) return;
+    try {
+      await _client.from('stops').select('reservation').limit(0);
+    } on PostgrestException catch (error) {
+      if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+      throw const StopReservationUnavailable();
+    }
+  }
+
   Future<StopItem> createStop({
     required String dayId,
     required StopItem stop,
     Map<String, String> colorNames = const {},
   }) async {
+    await _requireReservationColumn(stop);
     final data = await _client.rpc(
       'create_stop_with_color_names',
       params: {
@@ -32,6 +49,7 @@ class StopService {
       throw ArgumentError('Stop id is required for update.');
     }
 
+    await _requireReservationColumn(stop);
     final data = await _client.rpc(
       'update_stop_with_color_names',
       params: {
@@ -52,6 +70,7 @@ class StopService {
     int? restoreSortOrder,
     Map<String, String> colorNames = const {},
   }) async {
+    await _requireReservationColumn(stop);
     final data = await _client.rpc('move_stop_to_day', params: {
       'p_stop_id': stopId,
       'p_from_day_id': fromDayId,

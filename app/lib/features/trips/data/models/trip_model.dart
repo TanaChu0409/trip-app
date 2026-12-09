@@ -150,6 +150,52 @@ class ParkingSpot {
   Map<String, dynamic> toCacheJson() => toJson();
 }
 
+/// A fixed appointment on the stop's date, expressed in trip-local time.
+class StopReservation {
+  const StopReservation({required this.localTime, this.meeting, this.url});
+
+  final String localTime;
+  final String? meeting;
+  final String? url;
+
+  static final _clock = RegExp(r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$');
+
+  static bool isLocalTime(String value) => _clock.hasMatch(value);
+
+  static StopReservation? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final time = raw['local_time'];
+    if (time is! String || !isLocalTime(time)) return null;
+    return StopReservation(
+      localTime: time,
+      meeting: _optionalText(raw['meeting']),
+      url: _optionalText(raw['url']),
+    );
+  }
+
+  static String? _optionalText(Object? raw) =>
+      raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
+
+  static Uri? webUri(String? url) {
+    final raw = url?.trim() ?? '';
+    if (RegExp(r'[\s\\]').hasMatch(raw)) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@')) {
+      return null;
+    }
+    return uri;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'local_time': localTime,
+        if (meeting != null) 'meeting': meeting,
+        if (url != null) 'url': url,
+      };
+}
+
 class StopItem {
   const StopItem({
     this.id,
@@ -160,6 +206,7 @@ class StopItem {
     this.mapUrl,
     this.color,
     this.isHighlight = false,
+    this.reservation,
     this.parkingSpots = const [],
     this.photos = const [],
     this.sortOrder = 0,
@@ -174,6 +221,7 @@ class StopItem {
   final String? mapUrl;
   final String? color;
   final bool isHighlight;
+  final StopReservation? reservation;
   final List<ParkingSpot> parkingSpots;
   final List<StopPhoto> photos;
   final int sortOrder;
@@ -200,6 +248,7 @@ class StopItem {
       mapUrl: mapUrl ?? this.mapUrl,
       color: color ?? this.color,
       isHighlight: isHighlight ?? this.isHighlight,
+      reservation: reservation,
       parkingSpots: parkingSpots ?? this.parkingSpots,
       photos: photos ?? this.photos,
       sortOrder: sortOrder ?? this.sortOrder,
@@ -216,6 +265,7 @@ class StopItem {
       'map_url': mapUrl,
       'color': color,
       'is_highlight': isHighlight,
+      'reservation': reservation?.toJson(),
       'sort_order': sortOrder,
     };
   }
@@ -234,6 +284,7 @@ class StopItem {
       mapUrl: json['map_url'] as String?,
       color: json['color'] as String?,
       isHighlight: json['is_highlight'] as bool? ?? false,
+      reservation: StopReservation.fromJson(json['reservation']),
       parkingSpots: parkingSpots,
       photos: photos,
       sortOrder: json['sort_order'] as int? ?? 0,

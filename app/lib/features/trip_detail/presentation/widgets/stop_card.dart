@@ -24,6 +24,8 @@ class StopCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reservation = stop.reservation;
+    final bookingUri = StopReservation.webUri(reservation?.url);
     final accentColor = colorFromHex(stop.color ?? tripColor);
     final accentSoft = tintColor(
       accentColor,
@@ -107,6 +109,25 @@ class StopCard extends StatelessWidget {
                         ],
                       ],
                     ),
+                    if (reservation != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '需準時 · ${reservation.localTime}（當地時間）',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      if (reservation.meeting case final String meeting)
+                        Text('集合：$meeting'),
+                      if (bookingUri != null)
+                        TextButton.icon(
+                          onPressed: () => _openMap(
+                            context,
+                            bookingUri.toString(),
+                            failureMessage: '無法開啟訂位連結',
+                          ),
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('開啟訂位連結'),
+                        ),
+                    ],
                     if (stop.note != null) ...[
                       const SizedBox(height: 8),
                       Text(stop.note!),
@@ -225,7 +246,11 @@ class StopCard extends StatelessWidget {
     );
   }
 
-  Future<void> _openMap(BuildContext context, String url) async {
+  Future<void> _openMap(
+    BuildContext context,
+    String url, {
+    String failureMessage = '無法開啟地圖連結',
+  }) async {
     try {
       final opened = await launchUrl(
         Uri.parse(url.trim()),
@@ -237,7 +262,7 @@ class StopCard extends StatelessWidget {
     }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('無法開啟地圖連結')),
+      SnackBar(content: Text(failureMessage)),
     );
   }
 

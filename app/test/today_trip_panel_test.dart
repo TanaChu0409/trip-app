@@ -32,6 +32,32 @@ TripSummary _trip(
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('today lists reservations separately from the next stop',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: TodayTripPanel(
+      trips: [
+        _trip('A', const [
+          StopItem(title: '市集', timeLabel: '10:30'),
+          StopItem(
+              title: '晚餐', reservation: StopReservation(localTime: '18:00')),
+          StopItem(
+              title: '車站', reservation: StopReservation(localTime: '12:34')),
+        ])
+      ],
+      now: () => DateTime(2027, 3, 14, 10),
+      onOpenDay: (_, __) {},
+    ))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('10:30 · 市集'), findsOneWidget);
+    expect(find.text('今日需準時'), findsOneWidget);
+    final train = find.text('12:34 · 車站');
+    final dinner = find.text('18:00 · 晚餐');
+    expect(tester.getTopLeft(train).dy, lessThan(tester.getTopLeft(dinner).dy));
+  });
+
   testWidgets('map opens with one tap and overlapping shared trips switch', (
     tester,
   ) async {
@@ -50,9 +76,12 @@ void main() {
                   mapUrl: 'https://maps.app.goo.gl/sample',
                 ),
               ]),
-              _trip('B', const [
-                StopItem(title: '博物館', timeLabel: '11:00'),
-              ], role: TripRole.guest),
+              _trip(
+                  'B',
+                  const [
+                    StopItem(title: '博物館', timeLabel: '11:00'),
+                  ],
+                  role: TripRole.guest),
             ],
             onOpenDay: (id, dayId) => requestedDay = '$id/$dayId',
             openMap: (uri, {mode = LaunchMode.platformDefault}) async {
@@ -125,9 +154,12 @@ void main() {
           body: TodayTripPanel(
             now: () => DateTime.utc(2027, 3, 13, 15, 10),
             trips: [
-              _trip('A', const [
-                StopItem(title: '抵達飯店', timeLabel: '00:30'),
-              ], date: DateTime(2027, 3, 14)),
+              _trip(
+                  'A',
+                  const [
+                    StopItem(title: '抵達飯店', timeLabel: '00:30'),
+                  ],
+                  date: DateTime(2027, 3, 14)),
             ],
             onOpenDay: (_, __) {},
           ),
