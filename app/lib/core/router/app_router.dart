@@ -20,21 +20,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final invites = ref.watch(inviteLinkControllerProvider);
   final network = ref.watch(offlineNetworkProvider);
 
+  // Automatic offline navigation is only for cold starts. Redirecting on
+  // every network change would dispose any open editor and lose its draft.
+  var redirectOnOfflineStart = network.isOffline;
+
   final router = GoRouter(
     initialLocation: '/trips',
     observers: [DiagnosticObserver()],
-    refreshListenable: Listenable.merge([authStateListenable, invites, network]),
+    refreshListenable: Listenable.merge([authStateListenable, invites]),
     redirect: (context, state) {
       if (state.matchedLocation == '/diagnostics') return null;
-      final offlineRoute = state.matchedLocation == '/offline' ||
-          state.matchedLocation.startsWith('/offline/');
-      if (authStateListenable.isAuthenticated && network.isOffline) {
-        if (offlineRoute) return null;
-        // Preserve a pending invitation for when the network returns.
-        if (state.matchedLocation.startsWith('/invite/')) {
-          invites.redirect(state.matchedLocation, authenticated: true);
+      if (redirectOnOfflineStart) {
+        redirectOnOfflineStart = false;
+        final offlineRoute = state.matchedLocation == '/offline' ||
+            state.matchedLocation.startsWith('/offline/');
+        if (!offlineRoute && authStateListenable.isAuthenticated) {
+          // Save a pending invitation for when the network returns.
+          if (state.matchedLocation.startsWith('/invite/')) {
+            invites.redirect(state.matchedLocation, authenticated: true);
+          }
+          return '/offline';
         }
-        return '/offline';
       }
       return invites.redirect(state.matchedLocation,
           authenticated: authStateListenable.isAuthenticated);

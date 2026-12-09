@@ -22,12 +22,15 @@ def prepare(output: Path):
     files = sorted(candidates)
     worker = output / 'offline-worker.js'
     fingerprint = hashlib.sha256(worker.read_bytes())
+    digests = {}
     for file in files:
+        digest = hashlib.sha256((output / file).read_bytes())
+        digests[file] = digest.hexdigest()
         fingerprint.update(file.encode())
-        fingerprint.update(hashlib.sha256((output / file).read_bytes()).digest())
+        fingerprint.update(digest.digest())
     (output / 'offline-assets.js').write_text(
         'self.tripOfflineVersion = ' + json.dumps(fingerprint.hexdigest()) + ';\n'
-        'self.tripOfflineAssets = ' + json.dumps(files) + ';\n',
+        'self.tripOfflineAssets = ' + json.dumps(digests) + ';\n',
         encoding='utf-8',
     )
 

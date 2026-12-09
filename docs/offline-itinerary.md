@@ -4,7 +4,9 @@ While signed in and connected, open a trip, choose **旅程操作 → 下載供�
 then tap **下載** and wait for **已下載到此裝置**. Update the copy before
 departure if the itinerary changes. **離線行程** on the home page opens the
 read-only reader. When the device reports no connectivity and has a saved
-local session, startup goes directly to the reader.
+local session, startup goes directly to the reader. Losing the connection while
+editing does not replace the open form. Downloading again can repair missing
+Web assets for the same release.
 
 The copy contains dates, stop names and times, notes, and map/address text.
 The timestamp is the last successful explicit download, shown in the device

@@ -336,8 +336,8 @@ test('edited JSON previews without writing, then applies a move and new stop', a
   await expectImportedStops();
 });
 
-test('downloaded itinerary survives offline tab close without leaking to another account', async ({ page, context }) => {
-  test.setTimeout(110_000);
+test('offline download repairs missing assets and preserves drafts and account isolation', async ({ page, context }) => {
+  test.setTimeout(150_000);
   const title = '離線旅程測試';
   const stop = '離線讀取的海邊';
   await signIn(page, 'owner');
@@ -351,7 +351,40 @@ test('downloaded itinerary survives offline tab close without leaking to another
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
     .toContain('/offline-worker.js');
 
+  // Evict a real static file without unregistering the worker, then use the
+  // UI to repair it. Offline readiness must not be permanently false.
+  const foundAsset = () => page.evaluate(async () => {
+    const key = (await caches.keys()).find((name) => name.startsWith('trip-app-offline:'));
+    return !!(key && await (await caches.open(key)).match(new URL('offline-cjk.otf', document.baseURI)));
+  });
+  expect(await foundAsset()).toBe(true);
+  expect(await page.evaluate(async () => {
+    const key = (await caches.keys()).find((name) => name.startsWith('trip-app-offline:'));
+    return (await caches.open(key)).delete(new URL('offline-cjk.otf', document.baseURI));
+  })).toBe(true);
+  expect(await foundAsset()).toBe(false);
+  await tapSettledInviteControl(page, '更新離線副本');
+  await expect.poll(foundAsset, { timeout: 25_000 }).toBe(true);
+  await expect(semanticText(page, '已下載到此裝置')).toBeVisible({ timeout: 25_000 });
+  await tap(page, page.getByRole('button', { name: '關閉', exact: true }));
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+
+  const add = page.getByRole('tabpanel').getByRole('button', { name: '新增地點', exact: true });
+  const addBounds = await visibleControlBounds(add, { settled: true });
+  await page.mouse.click(addBounds.x + addBounds.width / 2, addBounds.y + addBounds.height / 2);
+  const draft = page.getByRole('textbox', { name: /地點名稱/ });
+  await enterText(page, draft, '還沒儲存的草稿');
+  const editorUrl = page.url();
+  await page.evaluate(() => {
+    window.tripTestSawOffline = false;
+    window.addEventListener('offline', () => requestAnimationFrame(() => {
+      window.tripTestSawOffline = true;
+    }), { once: true });
+  });
   await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => window.tripTestSawOffline)).toBe(true);
+  await expect(draft).toHaveValue('還沒儲存的草稿');
+  await expect(page).toHaveURL(editorUrl);
   await page.close();
   const reopened = await context.newPage();
   await reopened.goto(web.href);
